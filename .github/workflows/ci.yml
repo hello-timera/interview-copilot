@@ -1,0 +1,77 @@
+name: Install and test
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: '1'
+
+jobs:
+  unix-tests:
+    name: Full tests (${{ matrix.os }}, Python ${{ matrix.python }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install in a local virtual environment
+        run: bash scripts/setup.sh --dev
+        env:
+          PYTHON: python
+      - name: Test
+        run: .venv/bin/python -m pytest -q --tb=short
+      - name: Exercise the installed CLI without an API key
+        run: .venv/bin/interview-copilot --walkthrough --data-dir "${{ runner.temp }}/interview-demo"
+
+  windows-smoke:
+    name: Windows install and core regression (Python ${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python: ['3.11', '3.12']
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: ${{ matrix.python }}
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install in a local virtual environment
+        shell: pwsh
+        run: ./scripts/setup.ps1 -Dev
+        env:
+          PYTHON: python
+      - name: Check policies, providers, reports, and UI
+        # Full Unix jobs include the symlink/owner-permission tests. The Windows
+        # job verifies installation and portable paths without assuming the
+        # runner grants CreateSymbolicLink privileges.
+        shell: pwsh
+        run: >-
+          .venv/Scripts/python.exe -m pytest -q --tb=short
+          tests/test_engine.py tests/test_models_p0.py tests/test_providers.py
+          tests/test_reports.py tests/test_transcripts.py tests/test_sdk_contract.py
+          tests/test_chatgpt_provider.py tests/test_chatgpt_cli.py
+          tests/test_app.py tests/test_app_p0.py tests/test_app_chatgpt.py
+      - name: Exercise the installed CLI without an API key
+        shell: pwsh
+        run: .venv/Scripts/interview-copilot.exe --walkthrough --data-dir "$env:RUNNER_TEMP/interview-demo"

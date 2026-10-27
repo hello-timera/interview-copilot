@@ -1,0 +1,21 @@
+include README.md pyproject.toml requirements-lock.txt .gitignore
+include start-demo.command start-chatgpt.command
+include docs/ARCHITECTURE.md docs/CHATGPT_INTEGRATION.md docs/VALIDATION.md
+include examples/README.md
+include examples/session-1.jsonl examples/session-2.jsonl
+include examples/acceptance/session-1.jsonl examples/acceptance/session-2.jsonl
+recursive-include src/interview_copilot *.py
+recursive-include tests *.py
+recursive-include scripts *.py *.sh *.ps1
+prune validation
+prune .interview-data
+prune .interview-auth
+prune chatgpt-auth
+prune .venv
+prune build
+prune dist
+prune exports
+global-exclude __pycache__ *.py[cod] .DS_Store Thumbs.db
+global-exclude .env .env.* accounts.json accounts.lock auth.json credentials.json
+global-exclude .auth-* *.pem *.key *.p12 *.pfx *.token
+global-exclude *.json *.csv *.tsv *.wav *.mp3 *.m4a *.mp4

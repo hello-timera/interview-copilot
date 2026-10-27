@@ -1,0 +1,5 @@
+{"id":"s2-t1","speaker":"interviewer","text":"지난 금요일 거래처 A 정산 요청을 처리한 과정을 말씀해 주세요.","question_kind":"main"}
+{"id":"s2-t2","speaker":"participant","text":"요청은 금요일 오후에 봤는데 필수 정산표가 없어 보완을 요청했어요. 자료가 온 다음 날 승인했어요."}
+{"id":"s2-t3","speaker":"interviewer","text":"그때 자료가 갖춰졌다고 판단한 기준은 무엇이었나요?","question_kind":"follow_up"}
+{"id":"s2-t4","speaker":"participant","text":"거래명세서와 정산표의 금액이 일치해야 해요. 그 건은 정산표가 나중에 왔어요. 정확한 수신 시각은 메일을 봐야 알아요."}
+{"id":"s2-t5","speaker":"participant","text":"다만 자료가 다 있어도 제가 외근 중이면 늦게 보는 날이 있어요. A 건이 그런 경우였는지는 기록을 확인해야 해요."}

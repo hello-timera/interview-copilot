@@ -1,0 +1,7 @@
+{"id":"s1-t1","speaker":"interviewer","text":"가장 최근 정산한 한 건을 말씀해 주세요.","question_kind":"main"}
+{"id":"s1-t2","speaker":"participant","text":"지난 금요일 거래처 A의 정산이었어요. 메일로 증빙을 받아 엑셀에 입력한 뒤 팀장에게 승인을 요청했어요."}
+{"id":"s1-t3","speaker":"interviewer","text":"그날 처리한 과정을 조금 더 말씀해 주실 수 있나요?","question_kind":"follow_up"}
+{"id":"s1-t4","speaker":"participant","text":"직접 입력하는 작업은 20분 정도였고 누락된 증빙 자료가 안 와서 다음 날까지 기다렸어요. 월말 마감도 하루 늦어졌어요."}
+{"id":"s1-t5","speaker":"participant","text":"저는 승인자가 늦게 봐서 늦어진 것 같기도 해요. 언제 처음 열어봤는지는 모르겠어요."}
+{"id":"s1-t6","speaker":"interviewer","text":"비슷한 다른 건은 어떻게 진행됐나요?","question_kind":"main"}
+{"id":"s1-t7","speaker":"participant","text":"지난달 거래처 B 건은 자료가 처음부터 다 있었고 같은 승인자가 30분 안에 처리했어요."}

@@ -1,0 +1,8 @@
+{"speaker":"interviewer","text":"가장 최근 정산 한 건을 처음부터 설명해 주실 수 있나요?","question_kind":"main"}
+{"speaker":"participant","text":"지난주 금요일에 거래처 정산을 했어요. 자료를 받아 금액을 대조하고 팀장 승인을 요청했어요."}
+{"speaker":"interviewer","text":"그날 아침부터 실제로 어떤 일이 있었는지 순서대로 들어볼게요.","question_kind":"follow_up"}
+{"speaker":"participant","text":"대조 작업은 20분 정도였는데 증빙 자료가 안 와서 다음 날까지 기다렸어요. 승인도 늦게 끝났습니다."}
+{"speaker":"interviewer","text":"그 자료는 누구에게 어떤 방식으로 요청하셨나요?","question_kind":"follow_up"}
+{"speaker":"participant","text":"영업 담당자에게 메신저로 요청했어요. 필요한 증빙이 빠져서 두 번 다시 요청했고 마감이 하루 늦어졌어요."}
+{"speaker":"interviewer","text":"비슷한 정산이 순조롭게 끝난 최근 사례도 있나요?","question_kind":"main"}
+{"speaker":"participant","text":"다른 거래처는 증빙이 처음부터 갖춰져서 당일에 끝났어요. 다만 모든 건이 자료 때문에 늦는지는 모르겠어요."}
