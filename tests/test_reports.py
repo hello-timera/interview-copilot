@@ -2,6 +2,21 @@ from interview_copilot.models import Analysis, Brief, Evidence, Hypothesis, Plan
 from interview_copilot.reports import export_report, render_plan, render_report
 
 
+def test_korean_time_works_without_a_system_timezone_database():
+    import os
+    import subprocess
+    import sys
+
+    # Windows has no default IANA database. Force the same condition everywhere
+    # so the installed tzdata dependency is exercised on Unix CI as well.
+    result = subprocess.run(
+        [sys.executable, "-c",
+         "from interview_copilot.reports import _time; print(_time('2026-10-27T00:00:00+00:00'))"],
+        env={**os.environ, "PYTHONTZPATH": ""}, capture_output=True, text=True, check=True,
+    )
+    assert result.stdout.strip() == "2026-10-27 09:00:00 KST"
+
+
 def test_report_retains_sources_and_separates_interpretations(tmp_path):
     turn = Turn(id="turn1", speaker="participant", text="증빙을 하루 기다렸어요.", source="demo", created_at="2026-10-27T00:00:00+00:00")
     evidence = Evidence(id="e1", turn_id=turn.id, quote=turn.text, topic_id="impact", interpretation="자료 대기가 발생했다고 설명함.")

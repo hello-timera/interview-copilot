@@ -14,6 +14,8 @@
 - wheel(18개 파일)과 sdist(53개 파일)를 실제로 빌드하고 파일 목록과 텍스트를 검사했다. 인증·인터뷰 데이터·가상환경·로컬 검증 산출물·개인 절대 경로가 없음을 확인했다.
 - GitHub Actions에는 Ubuntu/macOS Python 3.11·3.12 전체 테스트, Windows Python 3.11·3.12 설치·핵심/UI 회귀를 구성했다. CI의 실제 결과는 저장소의 Actions에서 확인한다. Windows 전체 symlink/소유권 테스트는 포함하지 않으며 실패를 무시하는 설정을 사용하지 않는다.
 
+첫 CI에서 Ubuntu/macOS 네 조합은 전체 테스트를 통과했다. Windows 두 조합은 설치 후 한국 시간 표시 테스트에서 IANA 시간대 데이터 부재로 실패했다. [Python 공식 권고](https://docs.python.org/3/library/zoneinfo.html#data-sources)에 따라 `tzdata`를 앱 의존성에 추가했다. 시스템 시간대 검색 경로를 비운 별도 프로세스에서도 한국 시간 표시를 확인하는 회귀를 추가해, Unix에서도 이 조건을 재현하도록 했다. 수정 커밋의 최종 CI 결과는 [Actions](https://github.com/hello-timera/interview-copilot/actions)에서 확인한다.
+
 ## 기존 기능·구독 연결 검증 — 2026-10-28
 
 기존 로컬 설치 환경(Python 3.12.14, pytest 9.1.1)에서 **198 passed in 27.41s**를 확인했다. 이전 P0 110개 검증은 이 결과와 별개의 과거 실행이다.
