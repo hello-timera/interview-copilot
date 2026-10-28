@@ -3,7 +3,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Input, TabbedContent
+from textual.widgets import Button, Input, TabbedContent
 
 from interview_copilot.app import InterviewApp
 from interview_copilot.engine import question_count
@@ -26,9 +26,16 @@ async def test_first_to_second_interview_preserves_evidence_and_settings(tmp_pat
         assert first.analysis.evidence
         await pilot.pause()
         before = [topic.model_dump() for topic in first.analysis.topics]
-        assert await pilot.click("#pin"), "The pin click must reach the visible button."
-        # Button.press posts a new Button.Pressed message. Pilot.click's first
-        # screen barrier may have been queued before that message bubbled to App.
+        # Pilot computes mouse coordinates before yielding to the screen. Finish
+        # tab/focus animations and expose the button in its scrollable panel first.
+        await pilot.wait_for_scheduled_animations()
+        pin_button = app.query_one("#pin", Button)
+        pin_button.scroll_visible(animate=False, immediate=True)
+        await pilot.pause()
+        center = (pin_button.size.width // 2, pin_button.size.height // 2)
+        assert await pilot.click(pin_button, offset=center), (
+            f"Pin button must be visible at its center after scrolling: {pin_button.region}"
+        )
         await pilot.pause()
         assert first.pinned is not None
         assert question_count(first, "all") == 0
