@@ -16,6 +16,8 @@
 
 첫 CI에서 Ubuntu/macOS 네 조합은 전체 테스트를 통과했다. Windows 두 조합은 설치 후 한국 시간 표시 테스트에서 IANA 시간대 데이터 부재로 실패했다. [Python 공식 권고](https://docs.python.org/3/library/zoneinfo.html#data-sources)에 따라 `tzdata`를 앱 의존성에 추가했다. 시스템 시간대 검색 경로를 비운 별도 프로세스에서도 한국 시간 표시를 확인하는 회귀를 추가해, Unix에서도 이 조건을 재현하도록 했다. 수정 커밋의 최종 CI 결과는 [Actions](https://github.com/hello-timera/interview-copilot/actions)에서 확인한다.
 
+두 번째 CI에서 Windows Python 3.12도 통과했다. Windows Python 3.11의 UI 테스트 하나는 클릭이 게시한 이벤트 처리 전에 상태를 검사할 수 있어 실패했다. 실제 버튼이 클릭됐는지 확인하고 다음 이벤트 처리 완료를 기다리도록 테스트를 보완했다. 테스트를 제외하거나 제품의 고정 정책을 바꾸지 않았다.
+
 ## 기존 기능·구독 연결 검증 — 2026-10-28
 
 기존 로컬 설치 환경(Python 3.12.14, pytest 9.1.1)에서 **198 passed in 27.41s**를 확인했다. 이전 P0 110개 검증은 이 결과와 별개의 과거 실행이다.

@@ -26,7 +26,10 @@ async def test_first_to_second_interview_preserves_evidence_and_settings(tmp_pat
         assert first.analysis.evidence
         await pilot.pause()
         before = [topic.model_dump() for topic in first.analysis.topics]
-        await pilot.click("#pin")
+        assert await pilot.click("#pin"), "The pin click must reach the visible button."
+        # Button.press posts a new Button.Pressed message. Pilot.click's first
+        # screen barrier may have been queued before that message bubbled to App.
+        await pilot.pause()
         assert first.pinned is not None
         assert question_count(first, "all") == 0
         assert len(first.turns) == 1
