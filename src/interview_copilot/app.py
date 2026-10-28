@@ -27,6 +27,7 @@ from .engine import effective_recommendation, infer_question_count, question_cou
 from .models import Brief, Project, RecommendationEvent, Session, Turn, now_iso
 from .reports import export_report, render_plan, render_report
 from .storage import Storage
+from .transcript_review import TranscriptReviewScreen
 
 
 SPEAKERS = {"interviewer": "진행자", "participant": "참여자", "unknown": "화자 미분류", "note": "메모"}
@@ -95,12 +96,13 @@ class InterviewApp(App):
         Binding("ctrl+g", "generate", "초안 만들기", show=False),
         Binding("ctrl+enter", "start", "인터뷰 시작", show=False),
         Binding("ctrl+k", "focus_coach", "추천·확인 상태", show=False, priority=True),
+        Binding("ctrl+o", "review_transcript", "대화록 가져오기·검토", show=False, priority=True),
         Binding("ctrl+s", "save_project", "저장", priority=True),
         Binding("ctrl+q", "quit", "저장 후 종료", priority=True),
     ]
 
     def __init__(self, provider, data_dir: Path, *, project_id: str | None = None,
-                 transcript_path: Path | None = None, audio_device=None,
+                 transcript_path: Path | None = None, import_transcript_path: Path | None = None, audio_device=None,
                  chunk_seconds: float = 8.0, transcription_model: str = "gpt-transcribe"):
         super().__init__()
         self.provider = provider
@@ -109,6 +111,7 @@ class InterviewApp(App):
         self.project = self.storage.load(project_id) if project_id else Project()
         self._validate_project_provider(self.project)
         self.transcript_path = transcript_path
+        self.import_transcript_path = import_transcript_path
         self.audio_device = audio_device
         self.chunk_seconds = chunk_seconds
         self.transcription_model = transcription_model
@@ -192,6 +195,7 @@ class InterviewApp(App):
                     with HorizontalScroll(id="prepare-actions"):
                         yield Button("방향·초안 만들기", id="generate", variant="primary")
                         yield Button("인터뷰 시작", id="start", variant="success")
+                        yield Button("대화록 가져오기·사후 분석", id="post-review")
                     yield Static("Ctrl+G 초안 · Ctrl+Enter 시작 · 일정은 기록용입니다.", classes="hint", markup=False)
                     yield Markdown("초안을 만든 후 내용을 확인하고 인터뷰를 시작하세요.", id="plan-preview")
             with TabPane("2  진행", id="live"):
@@ -232,6 +236,7 @@ class InterviewApp(App):
                     with HorizontalScroll():
                         yield Button("보고서 내보내기", id="export", variant="primary")
                         yield Button("다음 인터뷰 준비", id="next-session", variant="success")
+                        yield Button("대화록 검토", id="reopen-post-review")
                     yield Static("", id="export-status", markup=False)
                     yield Label("검토 메모 · 수정한 해석 · 다음에 확인할 내용", classes="section-title")
                     yield TextArea("", id="review-note")
@@ -248,6 +253,8 @@ class InterviewApp(App):
         self._resize_layout()
         if self.transcript_path:
             self._tail_task = asyncio.create_task(self._tail_transcript())
+        if self.import_transcript_path:
+            self.call_after_refresh(self.open_transcript_review)
 
     def _provider_profile_id(self) -> str | None:
         if self.provider.name != "chatgpt":
@@ -349,7 +356,7 @@ class InterviewApp(App):
             self._auth_connecting = False
 
     def on_resize(self, event) -> None:
-        if self.is_mounted:
+        if self.is_mounted and not self._copilot_closing and self.query("#live-body"):
             self.query_one("#live-body").set_class(event.size.width < 110, "compact")
             self.screen.set_class(event.size.width < 110, "compact-terminal")
 
@@ -434,6 +441,8 @@ class InterviewApp(App):
                 self._write_turn(turn)
             if s.plan:
                 self.query_one("#plan-preview", Markdown).update(render_plan(s.plan))
+            elif s.analysis_mode == "post":
+                self.query_one("#plan-preview", Markdown).update("사후 분석 회차입니다. 대화록을 가져와 화자·발화를 검토한 뒤 분석하세요. 초안 생성은 필요하지 않습니다.")
             self._demo_cursor = sum(t.source == "demo" for t in s.turns)
             self.query_one("#count-override", Input).value = str(s.question_count_override) if s.question_count_override is not None else ""
         else:
@@ -464,11 +473,13 @@ class InterviewApp(App):
             self.run_worker(self.generate_plan(), group="plan", exclusive=True, exit_on_error=False)
         elif action == "start":
             self.start_session()
+        elif action in ("post-review", "reopen-post-review"):
+            self.open_transcript_review(existing=action == "reopen-post-review")
         elif action == "add-turn":
             self._submit_input()
         elif action == "correct-speaker":
             s = self.project.current
-            if s and s.turns and s.status != "ended" and not self._finishing:
+            if s and s.analysis_mode == "live" and s.turns and s.status != "ended" and not self._finishing:
                 turn = s.turns[-1]
                 turn.speaker = self.query_one("#speaker", Select).value
                 turn.question_kind = self.query_one("#question-kind", Select).value
@@ -536,7 +547,7 @@ class InterviewApp(App):
 
     @on(Select.Changed, "#report-picker")
     def select_report(self) -> None:
-        if self.is_mounted:
+        if self.is_mounted and not self._copilot_closing and self.query("#report-picker"):
             self._render_report()
 
     async def _switch_project(self, project: Project) -> None:
@@ -624,6 +635,9 @@ class InterviewApp(App):
             self.notify("초안 생성이 끝난 후 인터뷰를 시작하세요.")
             return False
         s = self.project.current
+        if s and s.analysis_mode == "post":
+            self.open_transcript_review()
+            return False
         if not s or not s.plan or s.status == "ended":
             self.notify("준비 탭에서 이번 회차 초안을 먼저 만드세요.")
             return False
@@ -642,6 +656,73 @@ class InterviewApp(App):
         self._render_live()
         return True
 
+    def open_transcript_review(self, *, existing: bool = False) -> bool:
+        """Create/resume a local review session without making a model call."""
+        if isinstance(self.screen, TranscriptReviewScreen):
+            return True
+        if self._planning or self._finishing or self._auth_connecting:
+            self.notify("진행 중인 작업을 마친 후 대화록 검토를 여세요.")
+            return False
+        current = self.project.current
+        reuse = current and current.analysis_mode == "post" and (existing or current.status != "ended")
+        if existing and not reuse:
+            self.notify("현재 회차는 대화록 가져오기로 만든 사후 분석 회차가 아닙니다.")
+            return False
+        if not reuse:
+            if current and current.status != "ended" and (current.status == "active" or current.turns):
+                self.notify("진행 중인 인터뷰를 종료한 후 사후 분석 회차를 만드세요.")
+                return False
+            try:
+                brief = self._brief_from_form()
+            except (ValueError, ValidationError):
+                self.notify("이름·조사 목적·대상 역할과 시간·질문 수를 확인하세요.", severity="error")
+                return False
+            if current and current.status == "draft" and not current.turns:
+                self.project.sessions.remove(current)
+            self.project.brief = brief
+            self.project.sessions.append(Session(
+                respondent_role=brief.respondent_role, brief_snapshot=brief.model_copy(deep=True),
+                analysis_mode="post", status="active", provider=self.provider.name,
+                model_name=getattr(self.provider, "model_name", "rules-v1"),
+                auth_profile_id=self._provider_profile_id(),
+            ))
+            self._analysis_error = ""
+            self._analysis_pending = False
+            self._revision += 1
+        self._paused = True
+        self._save()
+        self._restore_view()
+        self._refresh_project_picker()
+        self.push_screen(TranscriptReviewScreen(path=self.import_transcript_path))
+        self.import_transcript_path = None
+        return True
+
+    def post_transcript_changed(self) -> None:
+        """Invalidate pending responses, and persist the review before any call."""
+        self._revision += 1
+        self._analysis_error = ""
+        self._save()
+        self._restore_view()
+
+    def analyze_reviewed_transcript(self) -> bool:
+        s = self.project.current
+        if not s or s.analysis_mode != "post" or s.status == "ended":
+            return False
+        if self._auth_connecting or self._planning or self._finishing:
+            self.notify("진행 중인 작업을 마친 후 분석하세요.")
+            return False
+        if self._analysis_task and not self._analysis_task.done():
+            self.notify("진행 중인 분석이 끝난 뒤 검토본 분석을 다시 누르세요.")
+            return False
+        if not s.turns:
+            self.notify("대화록을 가져와 검토한 뒤 분석하세요.")
+            return False
+        s.reviewed_revision = s.transcript_revision
+        if not self._save():
+            return False
+        self.schedule_analysis(explicit_post=True)
+        return True
+
     def _submit_input(self) -> None:
         widget = self.query_one("#turn-input", Input)
         text = widget.value.strip()
@@ -655,6 +736,9 @@ class InterviewApp(App):
 
     def add_turn(self, turn: Turn) -> bool:
         s = self.project.current
+        if s and s.analysis_mode == "post":
+            self.notify("사후 분석 회차는 대화록 검토 화면에서 가져오거나 수정하세요.")
+            return False
         if not s or s.status == "ended" or self._finishing or self._planning:
             self.notify("진행할 회차를 먼저 준비하세요.")
             return False
@@ -682,9 +766,13 @@ class InterviewApp(App):
         rendered.append(turn.text + "\n", style="#e6edf3")
         self.query_one("#transcript", RichLog).write(rendered)
 
-    def schedule_analysis(self) -> None:
+    def schedule_analysis(self, *, explicit_post: bool = False) -> None:
         s = self.project.current
-        if not s or not s.plan or s.status == "ended":
+        if not s or s.status == "ended":
+            return
+        if s.analysis_mode == "post" and not explicit_post:
+            return
+        if s.analysis_mode == "live" and not s.plan:
             return
         self._revision += 1
         self._analysis_error = ""
@@ -710,6 +798,11 @@ class InterviewApp(App):
                 if self.project.id != project_id or not self.project.current or self.project.current.id != session_id:
                     return
                 if revision != self._revision:
+                    if snapshot.analysis_mode == "post":
+                        self._analysis_pending = False
+                        self._render_live()
+                        self.notify("분석 중 대화록이 수정되어 이전 응답을 적용하지 않았습니다. 검토 후 다시 분석하세요.")
+                        return
                     continue
                 self._validate_project_provider(self.project)
                 s = self.project.current
@@ -734,6 +827,10 @@ class InterviewApp(App):
                 if self.project.id != project_id or not self.project.current or self.project.current.id != session_id:
                     return
                 if revision != self._revision:
+                    if snapshot.analysis_mode == "post":
+                        self._analysis_pending = False
+                        self._render_live()
+                        return
                     continue
                 self._analysis_pending = False
                 self._analysis_error = str(exc)
@@ -758,12 +855,19 @@ class InterviewApp(App):
                 "분석 실패 · F5 재시도" if self._analysis_error else
                 "미반영 있음 · F5 갱신" if s.analyzed_turn_count < len(s.turns) or s.analyzed_transcript_revision != s.transcript_revision else
                 "분석 반영 완료")
+            if s.analysis_mode == "post" and not self._analysis_pending and not self._analysis_error and not s.analyzed_at:
+                state = "미분석 · 대화록 검토에서 분석하세요"
             text = f"{scope} · {state} · {saved}"
         self.query_one("#analysis-status", Static).update(text)
+        if isinstance(self.screen, TranscriptReviewScreen):
+            self.screen.update_status()
 
     def _render_live(self) -> None:
         self._render_analysis_status()
         s = self.project.current
+        post = bool(s and s.analysis_mode == "post")
+        for ident in ("turn-input", "add-turn", "speaker", "question-kind", "pause", "demo-step", "mic", "pin", "defer", "dismiss", "correct-speaker"):
+            self.query_one(f"#{ident}").disabled = post
         if not s:
             self.query_one("#budget-line", Static).update("회차를 준비하세요.")
             self.query_one("#recommendation", Static).update("방향·초안을 먼저 만드세요.")
@@ -780,7 +884,9 @@ class InterviewApp(App):
         unknown = " · 화자 미분류 발화 있음: 질문 수 검토 필요" if any(t.speaker == "unknown" for t in s.turns) else ""
         self.query_one("#budget-line", Static).update(
             f"{len(self.project.sessions)}회 · {s.respondent_role} · {clock} · 남은 {remaining//60:02}:{remaining%60:02} · {counter} {count}/{brief.question_limit} ({limit}, 추정){unknown}")
-        rec = effective_recommendation(brief, s) if s.status != "ended" and not self._analysis_error else None
+        if post:
+            self.query_one("#budget-line", Static).update(f"{len(self.project.sessions)}회 · {s.respondent_role} · 사후 분석 · 타이머 사용 안 함 · {counter} {count}개 (추정){unknown}")
+        rec = effective_recommendation(brief, s) if not post and s.status != "ended" and not self._analysis_error else None
         if rec:
             pinned = "[고정] " if s.pinned and s.pinned.id == rec.id else ""
             kind = "꼬리질문" if rec.question_kind == "follow_up" else "주질문"
@@ -794,7 +900,7 @@ class InterviewApp(App):
                 details.append("주질문 상한 도달 · 현재 회차의 선행 발화에 연결된 꼬리질문만 허용")
             self.query_one("#recommend-reason", Static).update("\n".join(details))
         else:
-            msg = "회차가 종료되었습니다. 결과를 검토하고 다음 인터뷰를 준비하세요." if s.status == "ended" else (
+            msg = "사후 분석 회차입니다. 대화록 검토 화면에서 검토·분석하고 결과를 확인하세요." if post else "회차가 종료되었습니다. 결과를 검토하고 다음 인터뷰를 준비하세요." if s.status == "ended" else (
                 "최신 분석을 다시 받아야 합니다. F5로 재시도하세요." if self._analysis_error else
                 "추천할 질문이 없습니다. 제한·확인 상태를 살펴보고 마무리하거나 F5로 갱신하세요.")
             self.query_one("#recommendation", Static).update(msg)
@@ -806,7 +912,7 @@ class InterviewApp(App):
 
     def _recommendation_action(self, action: str) -> None:
         s = self.project.current
-        if not s or s.status == "ended":
+        if not s or s.status == "ended" or s.analysis_mode == "post":
             return
         rec = effective_recommendation(self._session_brief(), s)
         if action == "pin" and s.pinned:
@@ -827,7 +933,7 @@ class InterviewApp(App):
             return
         now = time.monotonic()
         s = self.project.current
-        if s and s.status == "active" and not self._paused:
+        if s and s.analysis_mode == "live" and s.status == "active" and not self._paused:
             s.elapsed_seconds += max(0, now - self._last_tick)
             if now - self._last_saved >= 10:
                 self._save()
@@ -841,6 +947,7 @@ class InterviewApp(App):
 
     def _render_report(self) -> None:
         s = self._selected_report_session()
+        self.query_one("#reopen-post-review", Button).disabled = not (s and s is self.project.current and s.analysis_mode == "post")
         if s:
             self.query_one("#report-preview", Markdown).update(render_report(self.project, s))
             area = self.query_one("#review-note", TextArea)
@@ -884,6 +991,8 @@ class InterviewApp(App):
         self.query_one("#report-picker", Select).focus()
 
     def action_save_project(self) -> None:
+        if isinstance(self.screen, TranscriptReviewScreen) and not self.screen.apply_editor():
+            return
         if self._save():
             self._refresh_project_picker()
             self.notify("프로젝트를 저장했습니다.")
@@ -891,7 +1000,7 @@ class InterviewApp(App):
 
     def action_toggle_pause(self) -> None:
         s = self.project.current
-        if not s or s.status == "ended":
+        if not s or s.status == "ended" or s.analysis_mode == "post":
             return
         if s.status == "draft":
             self.start_session()
@@ -902,7 +1011,16 @@ class InterviewApp(App):
             self._render_live()
 
     def action_refresh_analysis(self) -> None:
+        if self.project.current and self.project.current.analysis_mode == "post":
+            if isinstance(self.screen, TranscriptReviewScreen):
+                self.screen.action_analyze()
+            else:
+                self.open_transcript_review()
+            return
         self.schedule_analysis()
+
+    def action_review_transcript(self) -> None:
+        self.open_transcript_review()
 
     def action_demo_step(self) -> None:
         if self.provider.name != "demo":
@@ -918,6 +1036,10 @@ class InterviewApp(App):
             self._demo_cursor += 1
 
     def action_finish(self) -> None:
+        if isinstance(self.screen, TranscriptReviewScreen):
+            if not self.screen.apply_editor() or not self._save():
+                return
+            self.screen.dismiss()
         if not self._finishing:
             self.run_worker(self.finish_session(), group="finish", exit_on_error=False)
 
@@ -947,6 +1069,9 @@ class InterviewApp(App):
             self._finishing = False
 
     async def action_toggle_mic(self) -> None:
+        if self.project.current and self.project.current.analysis_mode == "post":
+            self.notify("사후 분석 회차에서는 마이크를 사용하지 않습니다.")
+            return
         if self._mic_task and not self._mic_task.done():
             await self._stop_mic()
             self.notify("마이크 중지 · 전사하지 못한 마지막 미완성 구간은 제외됩니다.")
@@ -997,7 +1122,7 @@ class InterviewApp(App):
         try:
             while True:
                 s = self.project.current
-                if s and s.status == "active" and not self._finishing:
+                if s and s.analysis_mode == "live" and s.status == "active" and not self._finishing:
                     for turn in tail.poll():
                         self.add_turn(turn)
                     for error in tail.pop_errors():
@@ -1007,6 +1132,8 @@ class InterviewApp(App):
             raise
 
     async def action_quit(self) -> None:
+        if isinstance(self.screen, TranscriptReviewScreen) and not self.screen.apply_editor():
+            return
         self._paused = True
         await self._stop_mic()
         for task in (self._analysis_task, self._tail_task):

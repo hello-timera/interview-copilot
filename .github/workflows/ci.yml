@@ -38,6 +38,8 @@ jobs:
         run: .venv/bin/python -m pytest -q --tb=short
       - name: Exercise the installed CLI without an API key
         run: .venv/bin/interview-copilot --walkthrough --data-dir "${{ runner.temp }}/interview-demo"
+      - name: Import and review two fictional retrospective interviews
+        run: .venv/bin/python scripts/validate_post.py --output "${{ runner.temp }}/post-demo"
 
   windows-smoke:
     name: Windows install and core regression (Python ${{ matrix.python }})
@@ -72,6 +74,11 @@ jobs:
           tests/test_reports.py tests/test_transcripts.py tests/test_sdk_contract.py
           tests/test_chatgpt_provider.py tests/test_chatgpt_cli.py
           tests/test_app.py tests/test_app_p0.py tests/test_app_chatgpt.py
+          tests/test_transcript_import.py tests/test_post_analysis.py
+          tests/test_app_post.py tests/test_post_cli.py
       - name: Exercise the installed CLI without an API key
         shell: pwsh
         run: .venv/Scripts/interview-copilot.exe --walkthrough --data-dir "$env:RUNNER_TEMP/interview-demo"
+      - name: Import and review two fictional retrospective interviews
+        shell: pwsh
+        run: .venv/Scripts/python.exe scripts/validate_post.py --output "$env:RUNNER_TEMP/post-demo"

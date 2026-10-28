@@ -31,7 +31,7 @@ def atomic_write_text(path: Path, content: str) -> Path:
     temporary: str | None = None
     try:
         with tempfile.NamedTemporaryFile(
-            mode="w", encoding="utf-8", dir=path.parent, prefix=".write-", delete=False
+            mode="w", encoding="utf-8", newline="", dir=path.parent, prefix=".write-", delete=False
         ) as stream:
             temporary = stream.name
             stream.write(content)

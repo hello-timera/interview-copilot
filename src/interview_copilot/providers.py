@@ -20,6 +20,18 @@ class ProviderError(RuntimeError):
     """Safe user-facing failure; API keys/request bodies are never included."""
 
 
+POST_TRANSCRIPT_CHARACTER_LIMIT = 60000
+
+
+def _check_post_transcript_size(session: Session) -> None:
+    """A retrospective must never silently omit the beginning of an interview."""
+    if session.analysis_mode == "post" and sum(len(turn.text) for turn in session.turns) > POST_TRANSCRIPT_CHARACTER_LIMIT:
+        raise ProviderError(
+            "사후 분석은 검토본 발화 본문 합계 60,000자까지 지원합니다. 원문과 수정 내용은 저장되어 있습니다. "
+            "일부 발화만 자동으로 골라 분석하지 않았습니다. 회차를 나누어 가져온 뒤 다시 분석하세요."
+        )
+
+
 TOPICS = [
     ("case", "최근 실제 사례", "가장 최근에 이 업무를 처리했던 한 건을 말씀해 주실 수 있나요?", "상황과 실제 사례를 특정합니다.", "일반적인 설명이면 최근 한 건으로 돌아갑니다."),
     ("workflow", "업무 흐름", "그 건이 시작해서 끝날 때까지 어떤 일을 하셨나요?", "업무 단계와 실제 행동을 확인합니다.", "단계가 생략되면 그 사이에 무엇을 했는지 확인합니다."),
@@ -116,7 +128,16 @@ class DemoProvider:
         )
 
     async def analyze(self, brief: Brief, session: Session, previous_sessions: list[Session]) -> Analysis:
-        plan = session.plan or await self.make_plan(brief, previous_sessions)
+        _check_post_transcript_size(session)
+        post = session.analysis_mode == "post"
+        plan = session.plan
+        if plan is None:
+            # A retrospective has already happened. Its analysis does not need
+            # a generated plan, nor a hidden second provider operation.
+            plan = (Plan(direction="검토본의 근거·상충 진술·미확인 내용을 정리합니다.",
+                         rationale="사후 분석용 공통 확인 항목입니다.",
+                         questions=[_question(row[0]) for row in TOPICS])
+                    if post else await self.make_plan(brief, previous_sessions))
         # Extra topics may emerge even with a short initial guide.
         labels = {row[0]: row[1] for row in TOPICS}
         priority = list(dict.fromkeys(
@@ -245,14 +266,14 @@ class DemoProvider:
         exhausted = session.elapsed_seconds >= brief.duration_minutes * 60 or (
             brief.budget_mode == "hard" and brief.count_mode == "all"
             and question_count(session, "all") >= brief.question_limit)
-        if exhausted or (main_cap and not follow_up):
+        if post or exhausted or (main_cap and not follow_up):
             recommendation = None
         quotes = [f"[{t.speaker}] {t.text[:100]}" for t in reported_turns[-3:]]
         warnings = ["규칙 기반 데모입니다. 표현의 의미·반례 여부는 사람이 검토해야 합니다.", _scope_note(previous_sessions)]
         if any(t.speaker == "unknown" for t in session.turns):
             warnings.append("화자가 확인되지 않은 전사는 참여자의 진술로 확정하지 않았습니다. 질문 수에도 포함되지 않습니다.")
         result = Analysis(
-            summary="최근 대화의 원문 발췌: " + " / ".join(quotes) if quotes else "아직 수집된 대화가 없습니다.",
+            summary=("검토본의 발화 발췌: " if post else "최근 대화의 원문 발췌: ") + " / ".join(quotes) if quotes else "아직 수집된 대화가 없습니다.",
             topics=topics, evidence=evidence, hypotheses=hypotheses,
             problem_definition=_demo_problem(evidence),
             next_interviews=[NextInterview(
@@ -263,11 +284,14 @@ class DemoProvider:
             )] if reported_turns else [],
             open_questions=[_question(topic).question for topic in labels if levels[topic] != "covered"],
             recommendation=recommendation,
-            direction_note=("시간 또는 질문 상한에 도달했습니다. 미확인 내용을 남기고 회차를 정리하세요." if exhausted else
+            direction_note=("사후 분석: 검토본에 나온 진술과 다른 설명을 연결하고, 미확인 내용은 다음 인터뷰에서 확인합니다." if post else
+                            "시간 또는 질문 상한에 도달했습니다. 미확인 내용을 남기고 회차를 정리하세요." if exhausted else
                             f"다음 확인: {labels.get(chosen, '이해 확인과 마무리')}. {reason}{source_note}")
                 + f" 조사 목적 유지: {brief.objective}",
             warnings=warnings,
         )
+        if post:
+            result.warnings.append(f"사후 분석 전달 범위: 검토본 전체 {len(session.turns)}개 발화 · 수정 버전 {session.transcript_revision}.")
         return validate_analysis(result, session)
 
 
@@ -318,6 +342,23 @@ hard/all 상한 또는 시간 소진 시 recommendation=null로 두고 질문 �
 고정·보류·제외의 명시적 이벤트를 반영한다. 고정 주제 답변 확보 시 해제 이유를 설명한다.
 """ + SYNTHESIS_INSTRUCTIONS
 
+POST_INSTRUCTIONS = """사람이 화자와 발화를 검토한 완료 대화록을 사후 분석한다. transcript는 검토본이며 원본과 다를 수 있다.
+화자별 speaker_label은 원래 표기일 뿐이다. 사람이 지정한 speaker를 따르고 unknown의 신원을 추정하지 않는다.
+검토 완료는 화자·전사 편집 확인이며 진술의 사실 검증이나 원인 검증이 아니다.
+recommendation=null로 둔다. 이 회차의 남은 시간이나 질문 예산으로 이미 수집한 발화를 생략하지 않는다.
+direction_note에는 조사 목적과 연결해 무엇을 알게 되었고 어떤 불확실성이 다음 조사로 남는지 짧게 쓴다.
+앞뒤 발언을 함께 검토하고 처음 나온 설명, 상충 진술, 반례와 대안 설명을 유지한다. 더 최근이라는 이유로 기존 반례를 지우지 않는다.
+수정 전 분석 초안은 현재 검토본의 정확한 인용과 화자에 맞을 때만 사용한다. 원본 표현을 검토본의 인용으로 꾸미지 않는다.
+자료가 조사와 무관하거나 근거가 부족하면 해당 항목은 미확인 또는 빈 목록으로 남긴다. 스키마를 채우려고 진술·가설·인용을 만들지 않는다.
+next_interviews에는 미확인 내용과 상충 진술을 확인할 대상 역할, 이유, 중립적 질문과 비교 사례를 작성한다.
+""" + SYNTHESIS_INSTRUCTIONS
+
+
+def instructions_for_task(task: str | None) -> str:
+    """Keep API-key and ChatGPT subscription transports on the same policy."""
+    task_instructions = {"interview_plan": PLANNER_INSTRUCTIONS, "post_analysis": POST_INSTRUCTIONS}
+    return SYSTEM_INSTRUCTIONS + task_instructions.get(task, LIVE_INSTRUCTIONS)
+
 
 class OpenAIProvider:
     name = "openai"
@@ -339,7 +380,7 @@ class OpenAIProvider:
         try:
             response = await self.client.responses.parse(
                 model=self.model_name,
-                instructions=SYSTEM_INSTRUCTIONS + (PLANNER_INSTRUCTIONS if payload.get("task") == "interview_plan" else LIVE_INSTRUCTIONS),
+                instructions=instructions_for_task(payload.get("task")),
                 input=json.dumps(payload, ensure_ascii=False),
                 text_format=output_type,
                 store=False,
@@ -386,6 +427,8 @@ class OpenAIProvider:
         return result
 
     async def analyze(self, brief: Brief, session: Session, previous_sessions: list[Session]) -> Analysis:
+        _check_post_transcript_size(session)
+        post = session.analysis_mode == "post"
         selected = []
         chars = 0
         for turn in reversed(session.turns):
@@ -395,8 +438,15 @@ class OpenAIProvider:
             chars += len(turn.text)
         selected.reverse()
         result = await self._parse(Analysis, {
-            "task": "live_analysis",
-            "request": "이번 세션의 분석 전체를 갱신한다. 새 발언에 따라 이미 다룬 내용과 누락을 구분한다. 기존 근거를 유지하되 틀린 해석은 수정하고 다음 질문을 추천한다.",
+            "task": "post_analysis" if post else "live_analysis",
+            "request": ("검토본 전체를 사후 분석한다. 참여자 진술·메모·화자 미분류를 구분하고 근거·문제 정의 초안·가설·상충 진술·미확인 내용·다음 인터뷰를 정리한다. 현재 회차의 질문 추천은 하지 않는다."
+                        if post else "이번 세션의 분석 전체를 갱신한다. 새 발언에 따라 이미 다룬 내용과 누락을 구분한다. 기존 근거를 유지하되 틀린 해석은 수정하고 다음 질문을 추천한다."),
+            "analysis_mode": session.analysis_mode,
+            "review": {"transcript_revision": session.transcript_revision,
+                       "reviewed_revision": session.reviewed_revision,
+                       "human_edits_count": len(session.turn_revisions),
+                       "import_count": len(session.transcript_imports)},
+            "review_note": session.review_note,
             "brief": brief.model_dump(),
             "respondent_role": session.respondent_role,
             "plan": session.plan.model_dump() if session.plan else None,
@@ -404,7 +454,7 @@ class OpenAIProvider:
             "transcript_is_recent_subset": len(selected) < len(session.turns),
             "transcript_scope": {"selected_turn_ids": [turn.id for turn in selected],
                                  "total_turn_count": len(session.turns), "character_limit": 60000},
-            "current_analysis_draft": session.analysis.model_dump(),
+            "current_analysis_draft": validate_analysis(session.analysis, session).model_dump(),
             "explicit_question_feedback": [event.model_dump() for event in session.events[-20:]],
             "remaining_seconds": max(0, brief.duration_minutes * 60 - session.elapsed_seconds),
             "question_count_estimate": question_count(session, brief.count_mode),
@@ -412,8 +462,10 @@ class OpenAIProvider:
             "context_scope": _context_scope(previous_sessions),
         })
         result.warnings.append(_scope_note(previous_sessions))
+        if post:
+            result.warnings.append(f"사후 분석 전달 범위: 검토본 전체 {len(selected)}개 발화 · 수정 버전 {session.transcript_revision}.")
         if selected:
-            result.warnings.append(f"현재 원문 전달 범위: 전체 {len(session.turns)}개 중 {len(selected)}개, "
+            result.warnings.append(f"현재 {'검토본' if post else '원문'} 전달 범위: 전체 {len(session.turns)}개 중 {len(selected)}개, "
                                    f"발화 {selected[0].id}부터 {selected[-1].id}까지. 이전 분석 초안을 함께 사용했습니다.")
         if len(selected) < len(session.turns):
             result.warnings.append("긴 대화의 최근 원문과 이전 분석 초안을 사용했습니다. 초기 발언의 맥락을 원문에서 다시 확인하세요.")

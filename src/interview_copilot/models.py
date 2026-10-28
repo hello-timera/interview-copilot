@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 from typing import Literal
 from uuid import uuid4
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 
 def uid() -> str:
@@ -59,6 +59,30 @@ class Turn(BaseModel):
     source: Literal["manual", "demo", "audio", "file"] = "manual"
     question_count: int = Field(default=0, ge=0)
     question_kind: Literal["main", "follow_up"] = "main"
+    speaker_label: str = ""
+
+
+class TranscriptImport(BaseModel):
+    """An immutable source snapshot; reviewed turns live separately in Session."""
+
+    id: str = Field(default_factory=uid)
+    format: Literal["text", "jsonl"]
+    filename: str = ""
+    raw_text: str
+    turn_ids: list[str] = Field(default_factory=list)
+    created_at: str = Field(default_factory=now_iso)
+
+    @field_validator("filename")
+    @classmethod
+    def filename_only(cls, value: str) -> str:
+        return value.replace("\\", "/").rsplit("/", 1)[-1]
+
+
+class TurnRevision(BaseModel):
+    turn_id: str
+    before: Turn
+    after: Turn
+    created_at: str = Field(default_factory=now_iso)
 
 
 class Evidence(BaseModel):
@@ -156,6 +180,10 @@ class Session(BaseModel):
     transcript_revision: int = Field(default=0, ge=0)
     analyzed_transcript_revision: int = Field(default=0, ge=0)
     analyzed_at: str | None = None
+    analysis_mode: Literal["live", "post"] = "live"
+    transcript_imports: list[TranscriptImport] = Field(default_factory=list)
+    turn_revisions: list[TurnRevision] = Field(default_factory=list)
+    reviewed_revision: int | None = None
 
 
 class Project(BaseModel):

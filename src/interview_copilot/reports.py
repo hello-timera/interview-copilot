@@ -4,10 +4,11 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .engine import project_context, question_count, validate_analysis
-from .models import Plan, Project, Session
+from .models import Plan, Project, Session, Turn
 from .storage import atomic_write_text, validate_id
 
 SPEAKERS = {"interviewer": "인터뷰어", "participant": "참여자", "unknown": "화자 미분류", "note": "조사자 메모"}
@@ -17,6 +18,43 @@ HYPOTHESIS_STATES = {"candidate": "후보", "supported": "지지 근거 있음",
 
 def _single(text: str) -> str:
     return text.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
+
+def _fenced(text: str) -> list[str]:
+    """Fence arbitrary imported text without letting its own fences end the block."""
+    fence = "`" * max(3, max((len(run) + 1 for run in re.findall(r"`+", text)), default=0))
+    return [fence + "text", text, fence]
+
+
+def _turn_source(turn: Turn) -> str:
+    label = f" · 원래 화자 표기 {_single(turn.speaker_label)}" if turn.speaker_label else ""
+    return SPEAKERS[turn.speaker] + label
+
+
+def _review_history(session: Session) -> list[str]:
+    """Keep source snapshots and human changes distinct from the analyzed copy."""
+    lines = ["", "## 가져오기 원본과 사람의 수정 이력", "",
+             "분석과 인용 검사는 아래 원본이 아닌 현재 검토본의 발화 ID·문장을 기준으로 수행합니다. "
+             "화자 지정과 전사 수정은 사실 확인이나 원인 검증을 뜻하지 않습니다.", ""]
+    if session.turn_revisions:
+        lines += ["### 발화 수정 이력", ""]
+        for revision in session.turn_revisions:
+            before, after = revision.before, revision.after
+            lines += [f"#### 발화 `{revision.turn_id}` · {_time(revision.created_at)}", "",
+                      f"- 수정 전: {_turn_source(before)} · 질문 종류 {before.question_kind} · 질문 수 {before.question_count}",
+                      *_fenced(before.text), "",
+                      f"- 수정 후: {_turn_source(after)} · 질문 종류 {after.question_kind} · 질문 수 {after.question_count}",
+                      *_fenced(after.text), ""]
+    else:
+        lines += ["- 기록된 발화 수정이 없습니다.", ""]
+    if session.transcript_imports:
+        lines += ["### 보존된 가져오기 원본", "", "붙여넣기·파일에서 읽은 입력을 수정하지 않고 보존한 내용입니다.", ""]
+        for record in session.transcript_imports:
+            lines += [f"#### 원본 `{record.id}`", "",
+                      f"- 파일 이름: {_single(record.filename) or '붙여넣기'} · 형식 {record.format} · {_time(record.created_at)}",
+                      f"- 연결된 발화: {', '.join('`' + tid + '`' for tid in record.turn_ids)}", "",
+                      *_fenced(record.raw_text), ""]
+    return lines
 
 
 def _time(value: str) -> str:
@@ -54,6 +92,8 @@ def render_report(project: Project, session: Session) -> str:
                 and item.quote.strip() and item.quote in turns[item.turn_id].text]
     valid_ids = {item.id for item in evidence}
     provider = getattr(session, "provider", "unknown")
+    post = session.analysis_mode == "post"
+    reviewed_copy = bool(session.transcript_imports or session.turn_revisions)
     model = getattr(session, "model_name", "미기록")
     demo = provider == "demo" or any(turn.source == "demo" for turn in session.turns)
     asked = question_count(session, brief.count_mode)
@@ -65,12 +105,18 @@ def render_report(project: Project, session: Session) -> str:
              f"- 인터뷰 생성: {_time(session.created_at)}",
              f"- 일정 입력값: {_single(brief.scheduled_at)}",
              f"- 대상 역할: {_single(respondent_role)}",
+             f"- 작업 방식: {'대화록 사후 분석' if post else '실시간 인터뷰 보조'}",
              f"- 분석 모드: {_single(provider)} / {_single(model)}",
              f"- 상태: {session.status}",
              f"- 기록된 진행 시간: {session.elapsed_seconds / 60:.1f}분 / 설정 {brief.duration_minutes}분",
              f"- 질문 수: {asked}개 ({'사용자 보정' if overridden else '발화 기준 추정'}), 설정 {brief.question_limit}개 · "
              f"{'엄격한 상한' if brief.budget_mode == 'hard' else '권장 개수'} · "
              f"{'꼬리질문 포함' if brief.count_mode == 'all' else '주질문만'}", ""]
+    if post or reviewed_copy:
+        lines += [f"- 현재 검토본 수정 버전: {session.transcript_revision}",
+                  f"- 사람이 분석을 승인한 버전: {session.reviewed_revision if session.reviewed_revision is not None else '미승인 · 검토 후 분석 필요'}",
+                  f"- 마지막 분석 반영 버전: {session.analyzed_transcript_revision}", "",
+                  "> 인용은 현재 검토본의 문장입니다. 가져오기 원본과 수정 전후 내용은 보고서 끝에 별도로 보존합니다.", ""]
     if demo:
         lines += ["> 데모 모드 또는 가상 예시 발화가 포함된 기록입니다. 실제 사용자 조사 결과로 해석하지 마세요.", ""]
     analyzed = getattr(session, "analyzed_turn_count", 0)
@@ -96,7 +142,7 @@ def render_report(project: Project, session: Session) -> str:
         facet = getattr(analysis.problem_definition, key)
         lines.append(f"- {label}: {_single(facet.text)} (근거: {', '.join(facet.evidence_ids) or '미연결'})")
     lines += ["", "원문 근거가 없는 요소는 미확인입니다. 아래 해석과 가설은 사람의 검토가 필요합니다.",
-              "", "## 현재 탐색 방향", "", analysis.direction_note, "", "## 주제별 확인 상태", ""]
+              "", "## " + ("사후 분석 방향" if post else "현재 탐색 방향"), "", analysis.direction_note, "", "## 주제별 확인 상태", ""]
     lines += [f"- {item.label}: {TOPIC_STATES[item.status]} "
               f"(근거: {', '.join(identifier for identifier in item.evidence_ids if identifier in valid_ids) or '미연결'})"
               for item in analysis.topics] or ["- 아직 정리된 주제가 없습니다."]
@@ -107,7 +153,8 @@ def render_report(project: Project, session: Session) -> str:
         turn = turns[item.turn_id]
         kind = "조사자 메모" if turn.speaker == "note" else "화자 미분류 발화" if turn.speaker == "unknown" else "참여자 진술"
         lines += [f"### 근거 {item.id}", "", f"- 유형: {kind}",
-                  f"- 출처: 회차 `{session.id}` · 역할 {_single(respondent_role)} · 발화 `{turn.id}` · {SPEAKERS[turn.speaker]} · {_time(turn.created_at)} · 입력 {turn.source}",
+                  f"- 출처: 회차 `{session.id}` · 역할 {_single(respondent_role)} · 발화 `{turn.id}` · {_turn_source(turn)} · {_time(turn.created_at)} · 입력 {turn.source}",
+                  *(["- 인용 기준: 현재 검토본"] if reviewed_copy or post else []),
                   "", *["> " + line for line in item.quote.splitlines()], "", f"해석 초안: {item.interpretation}", ""]
     if len(evidence) < len(session.analysis.evidence):
         lines += ["일부 근거는 원문 인용·화자 조건을 확인할 수 없어 보고서에서 제외했습니다.", ""]
@@ -167,9 +214,12 @@ def render_report(project: Project, session: Session) -> str:
         lines += ["", "## 사용자 검토 메모", "", session.review_note]
     if analysis.warnings:
         lines += ["", "## 분석 시 확인할 사항", ""] + [f"- {item}" for item in analysis.warnings]
-    lines += ["", "## 전체 발화 기록", ""]
+    lines += ["", "## 전체 발화 기록" + (" · 검토본" if post or reviewed_copy else ""), ""]
     for turn in session.turns:
-        lines += [f"### {SPEAKERS[turn.speaker]} · {_time(turn.created_at)} · {turn.id}", "", turn.text, ""]
+        lines += [f"### {_turn_source(turn)} · {_time(turn.created_at)} · {turn.id}", "",
+                  *(_fenced(turn.text) if post or reviewed_copy else [turn.text]), ""]
+    if post or reviewed_copy:
+        lines += _review_history(session)
     return "\n".join(lines).rstrip() + "\n"
 
 

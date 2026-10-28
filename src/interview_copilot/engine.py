@@ -151,7 +151,9 @@ def validate_analysis(analysis: Analysis, session: Session) -> Analysis:
                 warnings.append("참여자의 원문 근거가 없는 문제 정의 항목을 미확인으로 남겼습니다.")
             facet.text = "미확인"
             facet.evidence_ids = []
-    if result.recommendation:
+    if session.analysis_mode == "post":
+        result.recommendation = None
+    elif result.recommendation:
         result.recommendation = validate_recommendation(result.recommendation, session, warnings)
     result.warnings = list(dict.fromkeys(warnings))
     return result
@@ -178,7 +180,7 @@ def _blocked(recommendation: Recommendation, session: Session) -> bool:
 
 def effective_recommendation(brief: Brief, session: Session) -> Recommendation | None:
     """UI policy: respect budgets and pins; click events never create evidence."""
-    if session.status == "ended" or session.elapsed_seconds >= brief.duration_minutes * 60:
+    if session.analysis_mode == "post" or session.status == "ended" or session.elapsed_seconds >= brief.duration_minutes * 60:
         return None
     remaining = brief.question_limit - question_count(session, brief.count_mode)
 
@@ -231,6 +233,8 @@ def project_context(sessions: list[Session], limit: int = 4) -> list[dict]:
         analysis = validate_analysis(session.analysis, session)
         context.append({
             "session_id": session.id,
+            "analysis_mode": session.analysis_mode,
+            "reviewed_revision": session.reviewed_revision,
             "respondent_role": session.respondent_role,
             "summary_draft": analysis.summary,
             "evidence": [item.model_dump() for item in analysis.evidence[:24]],

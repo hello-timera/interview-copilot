@@ -14,10 +14,7 @@ from typing import Any, Callable, Literal
 from pydantic import BaseModel, ValidationError
 
 from .chatgpt_auth import AuthError, AuthManager
-from .providers import (
-    LIVE_INSTRUCTIONS, PLANNER_INSTRUCTIONS, SYSTEM_INSTRUCTIONS,
-    OpenAIProvider, ProviderError,
-)
+from .providers import OpenAIProvider, ProviderError, instructions_for_task
 
 
 USAGE_URL = "https://chatgpt.com/settings/usage"
@@ -123,9 +120,7 @@ class ChatGPTProvider(OpenAIProvider):
         self._validated = (profile.id, self.model_name)
 
     async def _parse(self, output_type: type[BaseModel], payload: dict) -> Any:
-        instructions = SYSTEM_INSTRUCTIONS + (
-            PLANNER_INSTRUCTIONS if payload.get("task") == "interview_plan" else LIVE_INSTRUCTIONS
-        )
+        instructions = instructions_for_task(payload.get("task"))
         return await self._request(output_type, instructions, json.dumps(payload, ensure_ascii=False))
 
     async def check_connection(self) -> str:

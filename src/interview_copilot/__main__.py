@@ -32,6 +32,8 @@ def parser() -> argparse.ArgumentParser:
     p.add_argument("--project", help="불러올 프로젝트 ID; --list-projects로 확인")
     p.add_argument("--list-projects", action="store_true")
     p.add_argument("--transcript", type=Path, help="완료된 발화를 읽을 JSONL 파일; 추가된 줄도 자동 반영")
+    p.add_argument("--import-transcript", type=Path,
+                   help="사후 분석용 TXT·Markdown·JSONL 경로를 검토 화면에 표시 (자동 분석 없음)")
     p.add_argument("--audio-device", help="선택적 마이크 장치 번호 또는 이름")
     p.add_argument("--chunk-seconds", type=float, default=8.0, help="마이크 구간 길이 (초), 기본 8")
     p.add_argument("--transcription-model", default=os.getenv("OPENAI_TRANSCRIPTION_MODEL", "gpt-transcribe"))
@@ -189,6 +191,8 @@ def main() -> None:
         p.error("--chunk-seconds는 2~60초 범위로 설정하세요.")
     if args.walkthrough and (args.provider != "demo" or management):
         p.error("--walkthrough는 오프라인 데모 전용입니다.")
+    if args.import_transcript and (args.transcript or args.audio_device or args.walkthrough or args.list_projects or management):
+        p.error("--import-transcript는 실시간 전사·마이크·조회·연결 관리 명령과 함께 사용할 수 없습니다.")
     if args.chatgpt_new_account and not (args.chatgpt_login or (args.provider == "chatgpt" and not management)):
         p.error("--chatgpt-new-account는 --chatgpt-login 또는 --provider chatgpt와 사용하세요.")
     if args.chatgpt_profile and not (management or args.provider == "chatgpt"):
@@ -218,7 +222,8 @@ def main() -> None:
         from .app import InterviewApp
         device = int(args.audio_device) if args.audio_device and args.audio_device.isdigit() else args.audio_device
         app = InterviewApp(provider, args.data_dir, project_id=args.project,
-                           transcript_path=args.transcript, audio_device=device,
+                           transcript_path=args.transcript, import_transcript_path=args.import_transcript,
+                           audio_device=device,
                            chunk_seconds=args.chunk_seconds, transcription_model=args.transcription_model)
         app.run()
     except (ProviderError, ValueError, OSError) as exc:
