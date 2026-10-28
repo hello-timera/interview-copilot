@@ -66,7 +66,7 @@ class TranscriptReviewScreen(Screen):
 
     def compose(self) -> ComposeResult:
         yield Header()
-        yield Static("사후 분석 · 원문은 별도 보존합니다. 화자·발화를 검토하고 ‘검토본 분석’을 누르세요. 종료한 회차는 읽기 전용입니다.", id="post-help", markup=False)
+        yield Static("사후 분석 · 원문은 별도 보존합니다. 화자·발화를 검토하고 ‘검토본 분석’을 누르세요. 종료한 회차는 읽기 전용입니다.\n실제 AI 모드는 근거가 연결된 가설이 있으면 방향 점검을 위해 한 번 더 호출합니다.", id="post-help", markup=False)
         yield Static("", id="post-status", markup=False)
         with TabbedContent(initial="post-review" if self.session and self.session.turns else "post-import", id="post-tabs"):
             with TabPane("가져오기", id="post-import"):
@@ -125,6 +125,9 @@ class TranscriptReviewScreen(Screen):
             state = f"분석 실패 · 원문 보존 · {self.copilot._analysis_error}"
         elif s.analyzed_at and s.analyzed_transcript_revision == s.transcript_revision:
             state = "분석 완료 · 결과 보기"
+            pending_reviews = sum(h.direction_review == "needs_review" for h in s.analysis.hypotheses)
+            if pending_reviews:
+                state += f" · 가설 {pending_reviews}개 방향은 사람 검토 필요"
         else:
             state = "검토 후 명시적으로 분석하세요"
         saved = "저장 실패 · Ctrl+S 재시도" if self.copilot._save_failed else "저장됨"

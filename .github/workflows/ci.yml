@@ -76,6 +76,8 @@ jobs:
           tests/test_app.py tests/test_app_p0.py tests/test_app_chatgpt.py
           tests/test_transcript_import.py tests/test_post_analysis.py
           tests/test_app_post.py tests/test_post_cli.py
+          tests/test_hypothesis_direction.py tests/test_provider_direction.py
+          tests/test_app_direction.py
       - name: Exercise the installed CLI without an API key
         shell: pwsh
         run: .venv/Scripts/interview-copilot.exe --walkthrough --data-dir "$env:RUNNER_TEMP/interview-demo"

@@ -101,6 +101,22 @@ class TopicStatus(BaseModel):
     evidence_ids: list[str] = Field(default_factory=list)
 
 
+class HypothesisEvidenceDirection(BaseModel):
+    evidence_id: str
+    direction: Literal["support", "counter", "unresolved"]
+    reason: str
+
+
+class HypothesisDirectionReview(BaseModel):
+    hypothesis_id: str
+    reviewed_statement: str
+    evidence_directions: list[HypothesisEvidenceDirection]
+
+
+class HypothesisDirectionReviews(BaseModel):
+    reviews: list[HypothesisDirectionReview]
+
+
 class Hypothesis(BaseModel):
     id: str = Field(default_factory=uid)
     statement: str
@@ -108,6 +124,10 @@ class Hypothesis(BaseModel):
     counter_evidence_ids: list[str] = Field(default_factory=list)
     status: Literal["candidate", "supported", "mixed", "retired"] = "candidate"
     next_check: str
+    direction_review: Literal["not_reviewed", "reviewed", "needs_review"] = "not_reviewed"
+    direction_reviewed_statement: str = ""
+    evidence_directions: list[HypothesisEvidenceDirection] = Field(default_factory=list)
+    unresolved_evidence_ids: list[str] = Field(default_factory=list)
 
 
 class Recommendation(BaseModel):

@@ -2,9 +2,97 @@
 
 from __future__ import annotations
 
+from collections import Counter
 import re
 
-from .models import Analysis, Brief, Recommendation, Session
+from .models import Analysis, Brief, Hypothesis, HypothesisDirectionReviews, Recommendation, Session
+
+
+def _hypothesis_references(hypothesis: Hypothesis) -> list[str]:
+    return list(dict.fromkeys(hypothesis.supporting_evidence_ids + hypothesis.counter_evidence_ids
+                              + hypothesis.unresolved_evidence_ids))
+
+
+def _direction_warning_prefix(hypothesis: Hypothesis) -> str:
+    return f"가설 `{hypothesis.id}` 방향 점검: "
+
+
+def _needs_direction_review(hypothesis: Hypothesis, warnings: list[str], reason: str) -> None:
+    """Remove obsolete review attestation, while retaining the evidence itself."""
+    hypothesis.direction_review = "needs_review"
+    hypothesis.direction_reviewed_statement = ""
+    hypothesis.evidence_directions = []
+    hypothesis.status = "candidate"
+    prefix = _direction_warning_prefix(hypothesis)
+    warnings[:] = [warning for warning in warnings if not warning.startswith(prefix)]
+    warnings.append(prefix + reason + " 가설과 근거의 관계를 사람이 검토하세요.")
+
+
+def mark_hypothesis_directions_for_review(analysis: Analysis, reason: str) -> Analysis:
+    """Keep a usable analysis when a separate semantic review cannot complete."""
+    result = analysis.model_copy(deep=True)
+    for hypothesis in result.hypotheses:
+        _needs_direction_review(hypothesis, result.warnings, reason)
+    result.warnings = list(dict.fromkeys(result.warnings))
+    return result
+
+
+def _bound_direction_review(hypothesis: Hypothesis) -> bool:
+    """Check structural binding only; language meaning still needs AI/human review."""
+    expected = {
+        **dict.fromkeys(hypothesis.supporting_evidence_ids, "support"),
+        **dict.fromkeys(hypothesis.counter_evidence_ids, "counter"),
+        **dict.fromkeys(hypothesis.unresolved_evidence_ids, "unresolved"),
+    }
+    directions = hypothesis.evidence_directions
+    return bool(hypothesis.statement.strip()) and bool(expected) and (
+        hypothesis.direction_reviewed_statement == hypothesis.statement
+        and len(directions) == len(expected)
+        and len({item.evidence_id for item in directions}) == len(directions)
+        and all(item.reason.strip() and expected.get(item.evidence_id) == item.direction for item in directions)
+    )
+
+
+def apply_hypothesis_direction_reviews(analysis: Analysis, reviews: HypothesisDirectionReviews) -> Analysis:
+    """Apply a bounded semantic-review result without rewriting claims or quotes.
+
+    Reclassification comes from an explicit AI review. This function checks that
+    it covers the unchanged claim and its complete existing evidence set; it
+    does not infer truth or reverse relationships from a negation keyword.
+    """
+    result = analysis.model_copy(deep=True)
+    evidence_ids = {item.id for item in result.evidence}
+    hypothesis_id_counts = Counter(hypothesis.id for hypothesis in result.hypotheses)
+    grouped = {}
+    for review in reviews.reviews:
+        grouped.setdefault(review.hypothesis_id, []).append(review)
+    for hypothesis in result.hypotheses:
+        expected = set(_hypothesis_references(hypothesis))
+        matching = grouped.get(hypothesis.id, [])
+        review = matching[0] if len(matching) == 1 else None
+        directions = review.evidence_directions if review else []
+        reviewed_ids = [item.evidence_id for item in directions]
+        valid = bool(hypothesis.statement.strip()) and bool(expected) and expected <= evidence_ids and hypothesis_id_counts[hypothesis.id] == 1 and review is not None and (
+            review.reviewed_statement == hypothesis.statement
+            and len(reviewed_ids) == len(set(reviewed_ids))
+            and set(reviewed_ids) == expected
+            and all(item.reason.strip() for item in directions)
+        )
+        if not valid:
+            _needs_direction_review(hypothesis, result.warnings,
+                                   "현재 가설 문장·전체 근거 범위와 일치하는 점검을 받지 못했습니다.")
+            continue
+        hypothesis.supporting_evidence_ids = [item.evidence_id for item in directions if item.direction == "support"]
+        hypothesis.counter_evidence_ids = [item.evidence_id for item in directions if item.direction == "counter"]
+        hypothesis.unresolved_evidence_ids = [item.evidence_id for item in directions if item.direction == "unresolved"]
+        hypothesis.direction_review = "reviewed"
+        hypothesis.direction_reviewed_statement = review.reviewed_statement
+        hypothesis.evidence_directions = [item.model_copy(deep=True) for item in directions]
+        hypothesis.status = "mixed" if hypothesis.supporting_evidence_ids and hypothesis.counter_evidence_ids else "candidate"
+        prefix = _direction_warning_prefix(hypothesis)
+        result.warnings = [warning for warning in result.warnings if not warning.startswith(prefix)]
+    result.warnings = list(dict.fromkeys(result.warnings))
+    return result
 
 
 def infer_question_count(text: str, speaker: str) -> int:
@@ -82,6 +170,7 @@ def validate_analysis(analysis: Analysis, session: Session) -> Analysis:
     retained = []
     seen_ids: set[str] = set()
     seen_quotes: set[tuple[str, str, str]] = set()
+    changed_evidence_kinds: set[str] = set()
     for item in result.evidence:
         source = turns.get(item.turn_id)
         quote = item.quote.strip()
@@ -93,7 +182,10 @@ def validate_analysis(analysis: Analysis, session: Session) -> Analysis:
             warnings.append("중복된 근거를 제외했습니다.")
             continue
         item.quote = quote
-        item.kind = {"participant": "reported", "unknown": "unattributed", "note": "note"}[source.speaker]
+        kind = {"participant": "reported", "unknown": "unattributed", "note": "note"}[source.speaker]
+        if item.kind != kind:
+            changed_evidence_kinds.add(item.id)
+        item.kind = kind
         retained.append(item)
         seen_ids.add(item.id)
         seen_quotes.add(identity)
@@ -121,19 +213,47 @@ def validate_analysis(analysis: Analysis, session: Session) -> Analysis:
             topic.status = "partial"
         topics.append(topic)
     result.topics = topics
+    hypothesis_id_counts = Counter(hypothesis.id for hypothesis in result.hypotheses)
     for hypothesis in result.hypotheses:
-        original_refs = set(hypothesis.supporting_evidence_ids + hypothesis.counter_evidence_ids)
+        original_refs = set(_hypothesis_references(hypothesis))
         hypothesis.supporting_evidence_ids = list(dict.fromkeys(
             eid for eid in hypothesis.supporting_evidence_ids if eid in by_id
         ))
         hypothesis.counter_evidence_ids = list(dict.fromkeys(
             eid for eid in hypothesis.counter_evidence_ids if eid in by_id
         ))
-        if original_refs - set(hypothesis.supporting_evidence_ids + hypothesis.counter_evidence_ids):
+        hypothesis.unresolved_evidence_ids = list(dict.fromkeys(
+            eid for eid in hypothesis.unresolved_evidence_ids if eid in by_id
+        ))
+        removed_refs = original_refs - set(_hypothesis_references(hypothesis))
+        if removed_refs:
             warnings.append("가설에서 유효한 원문 근거에 연결되지 않는 참조를 제외했습니다.")
+        support, counter, unresolved = (set(hypothesis.supporting_evidence_ids),
+                                        set(hypothesis.counter_evidence_ids), set(hypothesis.unresolved_evidence_ids))
+        overlapping = (support & counter) | (support & unresolved) | (counter & unresolved)
+        if overlapping:
+            # A contradictory assignment is not enough information to choose
+            # a direction. Preserve the source as unresolved rather than flip.
+            hypothesis.unresolved_evidence_ids = list(dict.fromkeys(
+                hypothesis.unresolved_evidence_ids + [eid for eid in _hypothesis_references(hypothesis) if eid in overlapping]
+            ))
+            hypothesis.supporting_evidence_ids = [eid for eid in hypothesis.supporting_evidence_ids if eid not in overlapping]
+            hypothesis.counter_evidence_ids = [eid for eid in hypothesis.counter_evidence_ids if eid not in overlapping]
+            _needs_direction_review(hypothesis, warnings, "같은 근거에 서로 다른 방향이 지정되어 방향 미확정으로 보존했습니다.")
+        elif hypothesis.direction_review == "reviewed" and hypothesis_id_counts[hypothesis.id] != 1:
+            _needs_direction_review(hypothesis, warnings, "가설 ID가 중복되어 어떤 가설의 점검인지 확정할 수 없습니다.")
+        elif hypothesis.direction_review == "reviewed" and changed_evidence_kinds.intersection(original_refs):
+            _needs_direction_review(hypothesis, warnings, "근거 화자 종류가 점검 당시와 달라졌습니다.")
+        elif removed_refs and hypothesis.direction_review == "reviewed":
+            _needs_direction_review(hypothesis, warnings, "점검했던 근거가 현재 원문 검사에서 제외되었습니다.")
+        elif hypothesis.direction_review == "reviewed" and not _bound_direction_review(hypothesis):
+            _needs_direction_review(hypothesis, warnings, "점검한 문장 또는 근거 분류가 현재 가설과 다릅니다.")
         if not hypothesis.supporting_evidence_ids and not hypothesis.counter_evidence_ids:
             hypothesis.status = "candidate"
-            warnings.append("발언 근거가 연결되지 않은 가설은 미확인 후보로만 남겼습니다.")
+            if not hypothesis.unresolved_evidence_ids:
+                warnings.append("발언 근거가 연결되지 않은 가설은 미확인 후보로만 남겼습니다.")
+        elif hypothesis.direction_review == "needs_review":
+            hypothesis.status = "candidate"
         elif hypothesis.supporting_evidence_ids and hypothesis.counter_evidence_ids:
             hypothesis.status = "mixed"
         elif hypothesis.status == "supported" and not any(

@@ -14,6 +14,8 @@ from .storage import atomic_write_text, validate_id
 SPEAKERS = {"interviewer": "인터뷰어", "participant": "참여자", "unknown": "화자 미분류", "note": "조사자 메모"}
 TOPIC_STATES = {"unknown": "미확인", "partial": "부분 답변", "covered": "답변 수집됨"}
 HYPOTHESIS_STATES = {"candidate": "후보", "supported": "지지 근거 있음", "mixed": "상반된 근거 있음", "retired": "보류·철회"}
+DIRECTION_REVIEW_STATES = {"not_reviewed": "점검 전", "reviewed": "AI 방향 점검", "needs_review": "사람 검토 필요"}
+DIRECTION_NAMES = {"support": "지지", "counter": "반례", "unresolved": "방향 미확정"}
 
 
 def _single(text: str) -> str:
@@ -158,19 +160,30 @@ def render_report(project: Project, session: Session) -> str:
                   "", *["> " + line for line in item.quote.splitlines()], "", f"해석 초안: {item.interpretation}", ""]
     if len(evidence) < len(session.analysis.evidence):
         lines += ["일부 근거는 원문 인용·화자 조건을 확인할 수 없어 보고서에서 제외했습니다.", ""]
-    lines += ["## 원인 가설 · 검증 전", ""]
+    lines += ["## 원인 가설 · 검증 전", "",
+              "AI 방향 점검은 현재 가설 문장에 대해 근거가 지지·반례·방향 미확정 중 무엇인지 살핀 결과입니다. "
+              "진술의 사실성이나 원인이 검증되었다는 뜻은 아닙니다.", ""]
     for item in analysis.hypotheses:
         support = ", ".join(identifier for identifier in item.supporting_evidence_ids if identifier in valid_ids) or "미연결"
         counter = ", ".join(identifier for identifier in item.counter_evidence_ids if identifier in valid_ids) or "아직 연결된 반례 없음"
         lines += [f"### {item.statement}", "", f"- 분석 상태: {HYPOTHESIS_STATES[item.status]}",
-                  f"- 지지 근거: {support}", f"- 반대·다른 설명의 근거: {counter}", f"- 다음 확인: {item.next_check}", ""]
+                  f"- 방향 점검: {DIRECTION_REVIEW_STATES[item.direction_review]}",
+                  f"- 지지 근거: {support}", f"- 반대·다른 설명의 근거: {counter}",
+                  f"- 방향 미확정 근거: {', '.join(item.unresolved_evidence_ids) or '없음'}"]
+        if item.direction_review == "reviewed":
+            lines += [f"- 관계 판단 기준: {_single(item.direction_reviewed_statement)}"]
+            lines += [f"- 근거 `{relation.evidence_id}` · {DIRECTION_NAMES[relation.direction]} 이유: {_single(relation.reason)}"
+                      for relation in item.evidence_directions]
+        lines += [f"- 다음 확인: {item.next_check}", ""]
     if not analysis.hypotheses:
         lines += ["아직 정리된 가설이 없습니다.", ""]
     lines += ["## 상충 진술·반례와 대안 설명", ""]
-    contradictory = [item for item in analysis.hypotheses if item.counter_evidence_ids or item.status == "mixed"]
+    contradictory = [item for item in analysis.hypotheses
+                     if item.counter_evidence_ids or item.status == "mixed" or item.unresolved_evidence_ids]
     for item in contradictory:
         lines += [f"- 가설 `{item.id}`: {item.statement}",
                   f"  지지: {', '.join(item.supporting_evidence_ids) or '미연결'} / 반례·다른 설명: {', '.join(item.counter_evidence_ids) or '미연결'}",
+                  f"  방향 미확정: {', '.join(item.unresolved_evidence_ids) or '없음'} / 방향 점검: {DIRECTION_REVIEW_STATES[item.direction_review]}",
                   f"  추가 확인: {item.next_check}"]
     if not contradictory:
         lines.append("- 명시적으로 연결된 반례는 아직 없습니다. 반례가 없다는 뜻은 아니며 다른 역할·비교 사례로 확인해야 합니다.")
@@ -205,7 +218,9 @@ def render_report(project: Project, session: Session) -> str:
             for item in context["hypotheses"]:
                 lines += [f"- 이전 가설 `{item['id']}` ({item['status']}): {item['statement']} "
                           f"지지: {', '.join(item['supporting_evidence_ids']) or '미연결'} / "
-                          f"반례: {', '.join(item['counter_evidence_ids']) or '미연결'} / 다음 확인: {item['next_check']}"]
+                          f"반례: {', '.join(item['counter_evidence_ids']) or '미연결'} / "
+                          f"방향 미확정: {', '.join(item['unresolved_evidence_ids']) or '없음'} / "
+                          f"방향 점검: {DIRECTION_REVIEW_STATES[item['direction_review']]} / 다음 확인: {item['next_check']}"]
             lines += [f"- 이전 미확인: {question}" for question in context["open_questions"]]
             if context["review_note"]:
                 lines += [f"- {source} 검토 메모: {context['review_note']}"]
