@@ -7,7 +7,7 @@ import pytest
 from textual.widgets import Button, Select, Static
 
 from interview_copilot.app import InterviewApp
-from interview_copilot.models import Project, Session, Turn
+from interview_copilot.models import Brief, Project, Session, Turn
 from interview_copilot.providers import DemoProvider, ProviderError
 from interview_copilot.reports import render_report
 from interview_copilot.storage import Storage
@@ -76,6 +76,7 @@ async def test_chatgpt_banner_and_profile_binding_remain_separate_from_credentia
     monkeypatch.setenv("OPENAI_API_KEY", "secret-key-must-not-appear")
     provider = LocalChatGPT()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         assert "ChatGPT 구독 사용량" in str(app.query_one("#mode-banner", Static).content)
         assert "p1@example.test" in str(app.query_one("#mode-banner", Static).content)
@@ -112,6 +113,7 @@ async def test_chatgpt_resume_rejects_model_or_profile_change_without_changing_f
 async def test_external_profile_change_during_analysis_preserves_raw_text_and_previous_analysis(tmp_path):
     provider = LocalChatGPT()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         provider.block = True
@@ -133,6 +135,7 @@ async def test_external_profile_change_during_analysis_preserves_raw_text_and_pr
 async def test_account_selection_and_logout_wait_until_interview_ends(tmp_path):
     provider = LocalChatGPT()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.query_one("#chatgpt-account", Select).value = "p2"
@@ -151,6 +154,7 @@ async def test_account_selection_and_logout_wait_until_interview_ends(tmp_path):
 async def test_reconnect_uses_saved_registration_and_usage_control_opens_only_settings(tmp_path, monkeypatch):
     provider = LocalChatGPT()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     opened = []
     monkeypatch.setattr("interview_copilot.app.webbrowser.open", lambda url: opened.append(url))
     async with app.run_test(size=(80, 30)) as pilot:
@@ -169,6 +173,7 @@ async def test_reconnect_uses_saved_registration_and_usage_control_opens_only_se
 async def test_usage_failure_never_changes_provider_or_discards_transcript(tmp_path):
     provider = LocalChatGPT()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         provider.fail = True
@@ -191,6 +196,7 @@ async def test_account_selection_blocks_concurrent_plan_creation(tmp_path, monke
 
     monkeypatch.setattr(provider.auth, "list_models", slow_catalog)
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         app.query_one("#chatgpt-account", Select).value = "p2"
         selecting = asyncio.create_task(app._select_chatgpt_account())
@@ -219,6 +225,7 @@ async def test_reconnection_defers_analysis_but_preserves_new_input(tmp_path, mo
 
     monkeypatch.setattr(provider.auth, "login", slow_login)
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         assert app.start_session()

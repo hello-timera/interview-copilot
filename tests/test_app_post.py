@@ -4,7 +4,7 @@ import asyncio
 from textual.widgets import Button, DataTable, Input, Select, Static, TextArea
 
 from interview_copilot.app import InterviewApp
-from interview_copilot.models import Turn
+from interview_copilot.models import Brief, Turn
 from interview_copilot.providers import DemoProvider, ProviderError
 from interview_copilot.storage import Storage
 from interview_copilot.transcript_review import TranscriptReviewScreen
@@ -187,6 +187,7 @@ async def test_file_preview_requires_import_confirmation_and_preserves_bytes(tmp
 
 async def test_live_session_cannot_be_replaced_and_post_timer_is_idle(tmp_path):
     app = InterviewApp(ReviewProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(80, 30)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="진행 중인 인터뷰입니다."))

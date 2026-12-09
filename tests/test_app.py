@@ -7,7 +7,7 @@ from textual.widgets import Button, Input, TabbedContent
 
 from interview_copilot.app import InterviewApp
 from interview_copilot.engine import question_count
-from interview_copilot.models import Project, Session, Turn
+from interview_copilot.models import Brief, Project, Session, Turn
 from interview_copilot.providers import DemoProvider, ProviderError
 from interview_copilot.storage import Storage
 
@@ -15,6 +15,7 @@ from interview_copilot.storage import Storage
 @pytest.mark.asyncio
 async def test_first_to_second_interview_preserves_evidence_and_settings(tmp_path):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         first = app.project.current
@@ -79,6 +80,7 @@ class SlowAnalysisProvider(DemoProvider):
 async def test_stale_analysis_is_never_applied_or_saved(tmp_path, monkeypatch):
     provider = SlowAnalysisProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     saved_summaries = []
     original_save = app.storage.save
 
@@ -112,6 +114,7 @@ class FailingProvider(DemoProvider):
 @pytest.mark.asyncio
 async def test_analysis_failure_keeps_transcript_and_marks_unfinished_analysis(tmp_path):
     app = InterviewApp(FailingProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="자료를 다시 요청했어요."))
@@ -130,6 +133,7 @@ async def test_analysis_failure_keeps_transcript_and_marks_unfinished_analysis(t
 @pytest.mark.asyncio
 async def test_compact_terminal_and_function_key_navigation(tmp_path):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.start_session()
@@ -167,6 +171,7 @@ class SlowSecondPlanProvider(DemoProvider):
 async def test_plan_regeneration_cannot_abandon_a_newly_started_interview(tmp_path):
     provider = SlowSecondPlanProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         first_id = app.project.current.id
@@ -190,6 +195,7 @@ async def test_plan_regeneration_cannot_abandon_a_newly_started_interview(tmp_pa
 @pytest.mark.asyncio
 async def test_quit_does_not_discard_unsaved_transcript(tmp_path, monkeypatch):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="저장되어야 할 답변입니다."))
@@ -235,6 +241,7 @@ async def test_openai_mode_uses_provider_model_name_without_network(tmp_path):
         model_name = "test-model"
 
     app = InterviewApp(LocalOpenAIStandIn(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         assert app.project.current.provider == "openai"
@@ -256,6 +263,7 @@ async def test_resume_rejects_provider_or_model_mismatch_without_changing_projec
     with pytest.raises(ValueError, match="저장된 분석 방식"):
         InterviewApp(provider, tmp_path, project_id=saved.id)
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     current_id = app.project.id
     async with app.run_test(size=(130, 45)) as pilot:
         with pytest.raises(ValueError, match="저장된 분석 방식"):

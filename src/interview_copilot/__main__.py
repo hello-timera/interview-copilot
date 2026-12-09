@@ -11,14 +11,15 @@ import sys
 from . import __version__
 from .models import Brief, Project, Session, Turn, now_iso
 from .providers import DemoProvider, OpenAIProvider, ProviderError
-from .storage import Storage
+from .storage import Storage, StorageError
 
 
 def parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(description="사람이 진행하는 인터뷰를 돕는 TUI · 기본은 오프라인 데모")
     p.add_argument("--version", action="version", version=__version__)
     p.add_argument("--demo", action="store_true", help="키 없는 규칙 기반 데모 (기본값)")
-    p.add_argument("--provider", choices=["demo", "openai", "chatgpt"], default="demo")
+    p.add_argument("--provider", choices=["demo", "openai", "chatgpt", "grok"], default="demo",
+                   help="분석 제공자 · Grok은 검토한 대화록의 사후 분석용")
     p.add_argument("--model", default=None, help="분석 모델. ChatGPT는 연결 계정의 모델 목록에서 선택")
     p.add_argument("--auth-dir", type=Path, help="ChatGPT 인증 전용 저장 경로 (프로젝트 JSON과 분리)")
     p.add_argument("--chatgpt-login", action="store_true", help="Continue with ChatGPT · 브라우저 로그인 후 종료")
@@ -103,7 +104,7 @@ def _authorization_notice(value: str) -> None:
     print(value, flush=True)
 
 
-def _saved_chatgpt_session(args):
+def _saved_active_session(args):
     if not args.project:
         return None
     project = Storage(args.data_dir).load(args.project)
@@ -149,7 +150,7 @@ async def _prepare_chatgpt(args, *, management: bool):
             _show_profiles(auth)
         return None
 
-    saved = _saved_chatgpt_session(args)
+    saved = _saved_active_session(args)
     if saved and saved.provider != "chatgpt":
         raise ProviderError(f"진행 회차는 --provider {saved.provider} --model {saved.model_name}로 재개하세요.")
     if saved and saved.auth_profile_id:
@@ -178,6 +179,15 @@ async def _prepare_chatgpt(args, *, management: bool):
     return provider
 
 
+def _prepare_grok(args):
+    from .grok_provider import DEFAULT_GROK_MODEL, GrokProvider
+
+    saved = _saved_active_session(args)
+    if saved and (saved.provider != "grok" or (args.model and args.model != saved.model_name)):
+        raise ProviderError(f"진행 회차는 --provider {saved.provider} --model {saved.model_name}로 재개하세요.")
+    return GrokProvider(args.model or (saved.model_name if saved else DEFAULT_GROK_MODEL))
+
+
 def main() -> None:
     p = parser()
     args = p.parse_args()
@@ -191,14 +201,16 @@ def main() -> None:
         p.error("--chunk-seconds는 2~60초 범위로 설정하세요.")
     if args.walkthrough and (args.provider != "demo" or management):
         p.error("--walkthrough는 오프라인 데모 전용입니다.")
+    if args.provider == "grok" and (args.transcript or args.audio_device):
+        p.error("Grok 모드에서는 완료된 대화록을 --import-transcript로 여세요.")
     if args.import_transcript and (args.transcript or args.audio_device or args.walkthrough or args.list_projects or management):
         p.error("--import-transcript는 실시간 전사·마이크·조회·연결 관리 명령과 함께 사용할 수 없습니다.")
     if args.chatgpt_new_account and not (args.chatgpt_login or (args.provider == "chatgpt" and not management)):
         p.error("--chatgpt-new-account는 --chatgpt-login 또는 --provider chatgpt와 사용하세요.")
     if args.chatgpt_profile and not (management or args.provider == "chatgpt"):
         p.error("--chatgpt-profile은 ChatGPT 모드에서 사용하세요.")
-    if management and (args.project or args.list_projects or args.walkthrough or args.provider == "openai"):
-        p.error("ChatGPT 연결 명령과 프로젝트·OpenAI 실행 명령을 함께 사용할 수 없습니다.")
+    if management and (args.project or args.list_projects or args.walkthrough or args.provider in {"openai", "grok"}):
+        p.error("ChatGPT 연결 명령과 프로젝트·API 키 제공자 실행 명령을 함께 사용할 수 없습니다.")
     try:
         if management:
             asyncio.run(_prepare_chatgpt(args, management=True))
@@ -217,6 +229,8 @@ def main() -> None:
             provider = asyncio.run(_prepare_chatgpt(args, management=False))
         elif args.provider == "openai":
             provider = OpenAIProvider(args.model or os.getenv("OPENAI_MODEL", "gpt-4.1-mini"))
+        elif args.provider == "grok":
+            provider = _prepare_grok(args)
         else:
             provider = DemoProvider()
         from .app import InterviewApp
@@ -226,7 +240,7 @@ def main() -> None:
                            audio_device=device,
                            chunk_seconds=args.chunk_seconds, transcription_model=args.transcription_model)
         app.run()
-    except (ProviderError, ValueError, OSError) as exc:
+    except (ProviderError, StorageError, ValueError, OSError) as exc:
         print(f"실행할 수 없습니다: {exc}", file=sys.stderr)
         raise SystemExit(2) from None
     except RuntimeError as exc:

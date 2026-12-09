@@ -19,15 +19,19 @@ from textual.app import App, ComposeResult
 from textual.binding import Binding
 from textual.containers import Grid, Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.widgets import (
-    Button, Collapsible, Footer, Header, Input, Label, Markdown, RichLog, Select, Static,
-    TabbedContent, TabPane, TextArea,
+    Button, Collapsible, Header, Input, Label, Markdown, OptionList, RichLog, Select, Static,
+    TabbedContent, TextArea,
 )
+from textual.widgets.option_list import Option
 
+from .evidence_explorer import EvidenceExplorer
 from .engine import effective_recommendation, infer_question_count, question_count, validate_analysis
 from .models import Brief, Project, RecommendationEvent, Session, Turn, now_iso
 from .reports import export_report, render_plan, render_report
 from .storage import Storage
 from .transcript_review import TranscriptReviewScreen
+from .ui_navigation import ExplicitTabPane
+from .workspace import ExampleScreen, RESEARCH_THEME, WorkspaceHome
 
 
 SPEAKERS = {"interviewer": "진행자", "participant": "참여자", "unknown": "화자 미분류", "note": "메모"}
@@ -37,15 +41,18 @@ EXPERTISE = [("미상", "unknown"), ("입문", "novice"), ("실무 경험", "pra
 
 class InterviewApp(App):
     TITLE = "Interview Copilot"
-    SUB_TITLE = "사람이 진행하고, AI가 다음 확인을 돕습니다"
+    SUB_TITLE = "리서치 워크스페이스"
+    AUTO_FOCUS = "#home-example"
     CSS = """
-    Screen { background: #101820; color: #e6edf3; }
-    Header { background: #203643; }
-    #mode-banner { height: auto; padding: 0 2; background: #20302d; color: #a6dbc2; }
+    Screen { background: $background; color: $foreground; }
+    Header { background: $surface; }
+    #mode-banner { height: auto; padding: 0 2; background: $surface; color: $text-muted; }
+    #workspace-keys { height: auto; padding: 0 2; background: $surface; color: $text-muted; }
+    #home { padding: 0; }
     TabbedContent { height: 1fr; }
     TabPane { padding: 0 1; }
     .section-title { text-style: bold; color: #8dd7cb; margin-top: 1; }
-    #brief-grid, #context-grid { grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; height: auto; grid-gutter: 0 2; }
+    #brief-grid, #context-grid, #budget-grid { grid-size: 2; grid-columns: 1fr 1fr; grid-rows: auto; height: auto; grid-gutter: 0 2; }
     .field { height: 6; }
     .field Label { height: 1; }
     Input, Select { margin-bottom: 0; }
@@ -78,6 +85,12 @@ class InterviewApp(App):
     #live-body.compact #recommendation { min-height: 2; padding: 0; }
     Screen.compact-terminal .live-hint { display: none; }
     #report-preview { height: auto; }
+    #report-body { height: 1fr; }
+    #report-explorer { height: 21; }
+    #report-actions, #live-tools-row { height: 3; }
+    #live-tools { padding: 0; margin: 0; height: auto; }
+    #live-tools Contents { padding: 0; }
+    #report-notes, #report-full { height: auto; }
     #review-note { height: 4; }
     #export-status { height: auto; }
     .hint { color: #a6b6c2; height: auto; }
@@ -108,7 +121,7 @@ class InterviewApp(App):
         self.provider = provider
         self.storage = Storage(data_dir)
         self.data_dir = data_dir
-        self.project = self.storage.load(project_id) if project_id else Project()
+        self.project = self.storage.load(project_id) if project_id else self._new_project()
         self._validate_project_provider(self.project)
         self.transcript_path = transcript_path
         self.import_transcript_path = import_transcript_path
@@ -131,15 +144,24 @@ class InterviewApp(App):
         self._planning = False
         self._copilot_closing = False
         self._auth_connecting = False
+        self.register_theme(RESEARCH_THEME)
+        self.theme = RESEARCH_THEME.name
+
+    @staticmethod
+    def _new_project() -> Project:
+        return Project(brief=Brief(name="", objective="", industry="", background="",
+                                   respondent_role="", scheduled_at=""))
 
     def compose(self) -> ComposeResult:
-        yield Header(show_clock=True)
+        yield Header()
         yield Static("", id="mode-banner", markup=False)
-        with TabbedContent(initial="prepare", id="tabs"):
-            with TabPane("1  준비", id="prepare"):
+        with TabbedContent(initial="home", id="tabs"):
+            with ExplicitTabPane("홈", id="home"):
+                yield WorkspaceHome()
+            with ExplicitTabPane("준비", id="prepare"):
                 with VerticalScroll():
                     if self.provider.name == "chatgpt":
-                        with Collapsible(title="ChatGPT 연결 · 구독 사용량", collapsed=False, id="chatgpt-settings"):
+                        with Collapsible(title="ChatGPT 연결 · 구독 사용량", collapsed=True, id="chatgpt-settings"):
                             yield Static("", id="chatgpt-connection", markup=False)
                             yield Select([], prompt="저장된 ChatGPT 계정", id="chatgpt-account")
                             with HorizontalScroll(id="chatgpt-actions"):
@@ -147,35 +169,38 @@ class InterviewApp(App):
                                 yield Button("계정 적용", id="chatgpt-select")
                                 yield Button("사용량 관리", id="chatgpt-usage")
                                 yield Button("로그아웃", id="chatgpt-logout")
-                    yield Label("프로젝트", classes="section-title")
-                    with Horizontal(id="project-actions"):
-                        yield Select([], prompt="저장된 프로젝트", id="project-picker")
-                        yield Button("불러오기", id="load-project")
-                        yield Button("새 프로젝트", id="new-project")
+                    yield Label("조사 설정", classes="section-title")
                     with Grid(id="brief-grid"):
                         for label, ident, value in [
                             ("프로젝트 이름", "name-input", self.project.brief.name),
                             ("인터뷰 대상 역할", "role-input", self.project.brief.respondent_role),
-                            ("업종 / 업무 분야", "industry-input", self.project.brief.industry),
-                            ("일정 (표시용 · 시간대 포함)", "schedule-input", self.project.brief.scheduled_at),
-                            ("인터뷰 시간 (분)", "minutes-input", str(self.project.brief.duration_minutes)),
-                            ("질문 수", "limit-input", str(self.project.brief.question_limit)),
                         ]:
                             with Vertical(classes="field"):
                                 yield Label(label)
                                 yield Input(value, id=ident)
-                        with Vertical(classes="field"):
-                            yield Label("질문 수의 의미")
-                            yield Select([("권장 개수", "soft"), ("엄격한 상한", "hard")],
-                                         value=self.project.brief.budget_mode, allow_blank=False, id="budget-mode")
-                        with Vertical(classes="field"):
-                            yield Label("질문 수 계산 범위")
-                            yield Select([("주질문만", "main"), ("꼬리질문 포함", "all")],
-                                         value=self.project.brief.count_mode, allow_blank=False, id="count-mode")
                     yield Label("이번 조사 후 내릴 결정", classes="section-title")
-                    yield Input(self.project.brief.objective, id="objective-input")
-                    yield Label("배경 · 현재 가설 · 도메인 참고", classes="section-title")
+                    yield Input(self.project.brief.objective, placeholder="무엇을 확인하면 다음 결정을 내릴 수 있나요?", id="objective-input")
+                    yield Label("배경 · 현재 가설", classes="section-title")
                     yield TextArea(self.project.brief.background, id="background-input")
+                    with Collapsible(title="일정 · 질문 예산", id="interview-settings"):
+                        with Grid(id="budget-grid"):
+                            for label, ident, value in [
+                                ("업종 / 업무 분야", "industry-input", self.project.brief.industry),
+                                ("일정 (표시용 · 시간대 포함)", "schedule-input", self.project.brief.scheduled_at),
+                                ("인터뷰 시간 (분)", "minutes-input", str(self.project.brief.duration_minutes)),
+                                ("질문 수", "limit-input", str(self.project.brief.question_limit)),
+                            ]:
+                                with Vertical(classes="field"):
+                                    yield Label(label)
+                                    yield Input(value, id=ident)
+                            with Vertical(classes="field"):
+                                yield Label("질문 수의 의미")
+                                yield Select([("권장 개수", "soft"), ("엄격한 상한", "hard")],
+                                             value=self.project.brief.budget_mode, allow_blank=False, id="budget-mode")
+                            with Vertical(classes="field"):
+                                yield Label("질문 수 계산 범위")
+                                yield Select([("주질문만", "main"), ("꼬리질문 포함", "all")],
+                                             value=self.project.brief.count_mode, allow_blank=False, id="count-mode")
                     with Collapsible(title="선택 맥락 · 모르면 미상으로 둡니다", collapsed=True, id="optional-context"):
                         with Grid(id="context-grid"):
                             for label, ident, value in [
@@ -196,9 +221,13 @@ class InterviewApp(App):
                         yield Button("방향·초안 만들기", id="generate", variant="primary")
                         yield Button("인터뷰 시작", id="start", variant="success")
                         yield Button("대화록 가져오기·사후 분석", id="post-review")
-                    yield Static("Ctrl+G 초안 · Ctrl+Enter 시작 · 일정은 기록용입니다.", classes="hint", markup=False)
                     yield Markdown("초안을 만든 후 내용을 확인하고 인터뷰를 시작하세요.", id="plan-preview")
-            with TabPane("2  진행", id="live"):
+                    with Collapsible(title="프로젝트 관리", id="project-management"):
+                        with Horizontal(id="project-actions"):
+                            yield Select([], prompt="저장된 프로젝트", id="project-picker")
+                            yield Button("불러오기", id="load-project")
+                            yield Button("새 프로젝트", id="new-project")
+            with ExplicitTabPane("진행", id="live"):
                 yield Static("", id="budget-line", markup=False)
                 yield Static("먼저 준비 탭에서 방향·초안을 만드세요.", id="analysis-status", markup=False)
                 with Horizontal(id="live-body"):
@@ -223,34 +252,47 @@ class InterviewApp(App):
                 with HorizontalScroll(id="session-actions"):
                     yield Button("시작 / 일시정지", id="pause")
                     yield Button("예시 발화 F7", id="demo-step")
-                    yield Button("마이크 F6", id="mic")
-                    yield Button("추천 갱신 F5", id="refresh")
                     yield Button("회차 종료 F8", id="finish", variant="success")
-                    yield Button("마지막 화자 수정", id="correct-speaker")
-                    yield Input(placeholder="보정 수", id="count-override")
-                    yield Button("질문 수 보정", id="correct-count")
-                yield Static("Ctrl+K 추천·확인 상태 스크롤 · 고정은 질문했음을 뜻하지 않습니다. 마이크는 구간 전사입니다.", classes="hint live-hint", markup=False)
-            with TabPane("3  결과", id="report"):
-                with VerticalScroll():
+                with Collapsible(title="입력 도구 및 보정", id="live-tools"):
+                    with HorizontalScroll(id="live-tools-row"):
+                        yield Button("마이크 F6", id="mic")
+                        yield Button("추천 갱신 F5", id="refresh")
+                        yield Button("마지막 화자 수정", id="correct-speaker")
+                        yield Input(placeholder="보정 수", id="count-override")
+                        yield Button("질문 수 보정", id="correct-count")
+            with ExplicitTabPane("결과", id="report"):
+                with VerticalScroll(id="report-body"):
                     yield Select([], prompt="회차 선택", id="report-picker")
-                    with HorizontalScroll():
-                        yield Button("보고서 내보내기", id="export", variant="primary")
-                        yield Button("다음 인터뷰 준비", id="next-session", variant="success")
+                    yield EvidenceExplorer(id="report-explorer")
+                    with HorizontalScroll(id="report-actions"):
+                        yield Button("보고서 내보내기", id="export")
+                        yield Button("다음 인터뷰 준비", id="next-session")
                         yield Button("대화록 검토", id="reopen-post-review")
                     yield Static("", id="export-status", markup=False)
-                    yield Label("검토 메모 · 수정한 해석 · 다음에 확인할 내용", classes="section-title")
-                    yield TextArea("", id="review-note")
-                    yield Button("검토 메모 저장", id="save-review")
-                    yield Markdown("아직 인터뷰 기록이 없습니다.", id="report-preview")
-        yield Footer()
+                    with Collapsible(title="검토 메모", id="report-notes"):
+                        yield TextArea("", id="review-note")
+                        yield Button("검토 메모 저장", id="save-review")
+                    with Collapsible(title="전체 보고서", id="report-full"):
+                        yield Markdown("아직 인터뷰 기록이 없습니다.", id="report-preview")
+        yield Static("", id="workspace-keys", markup=False)
 
     def on_mount(self) -> None:
-        self.theme = "textual-dark"
         self._render_provider_status()
         self._refresh_project_picker()
         self._restore_view()
         self._clock_timer = self.set_interval(1, self._tick)
         self._resize_layout()
+        if self.provider.name == "grok":
+            self.query_one("#tabs", TabbedContent).disable_tab("live")
+            for ident in ("home-new", "generate", "start"):
+                self.query_one(f"#{ident}").display = False
+            self.query_one("#next-session", Button).label = "다음 대화록"
+        if self.project.sessions:
+            self.call_after_refresh(self._open_current_view)
+        elif self.transcript_path:
+            self.call_after_refresh(self.action_show_prepare)
+        self.query_one("#demo-step").display = self.provider.name == "demo"
+        self.query_one("#mic").display = self.provider.name == "openai"
         if self.transcript_path:
             self._tail_task = asyncio.create_task(self._tail_transcript())
         if self.import_transcript_path:
@@ -275,6 +317,8 @@ class InterviewApp(App):
                 picker.set_options([(f"{p.email or '이메일 미제공'} · {p.id}", p.id) for p in self.provider.auth.profiles()])
                 if profile:
                     picker.value = profile.id
+        elif self.provider.name == "grok":
+            mode = f"Grok API · {self.provider.model_name} · 사후 분석 시 검토한 대화와 프로젝트 맥락을 xAI로 전송"
         else:
             mode = f"OpenAI API 키 · {self.provider.model_name} · 입력한 대화와 프로젝트 맥락이 API로 전송됩니다"
         self.query_one("#mode-banner", Static).update(mode)
@@ -364,17 +408,17 @@ class InterviewApp(App):
         self.query_one("#live-body").set_class(self.size.width < 110, "compact")
         self.screen.set_class(self.size.width < 110, "compact-terminal")
 
-    def _brief_from_form(self) -> Brief:
+    def _brief_from_form(self, *, post: bool = False, draft: bool = False) -> Brief:
         def val(ident):
             return self.query_one(ident, Input).value.strip()
-        if not val("#name-input") or not val("#objective-input") or not val("#role-input"):
+        if not (post or draft) and (not val("#name-input") or not val("#objective-input") or not val("#role-input")):
             raise ValueError("프로젝트 이름, 조사 목적, 인터뷰 대상 역할을 입력하세요.")
-        return Brief(name=val("#name-input"), objective=val("#objective-input"),
+        return Brief(name=val("#name-input") or ("대화록 분석" if post else ""), objective=val("#objective-input"),
                      industry=val("#industry-input"), background=self.query_one("#background-input", TextArea).text.strip(),
                      organization_size=val("#organization-size"), work_structure=val("#work-structure"),
                      interviewer_expertise=self.query_one("#interviewer-expertise", Select).value,
                      respondent_expertise=self.query_one("#respondent-expertise", Select).value,
-                     respondent_role=val("#role-input"), scheduled_at=val("#schedule-input"),
+                     respondent_role=val("#role-input") or ("미지정" if post else ""), scheduled_at=val("#schedule-input"),
                      duration_minutes=int(val("#minutes-input")), question_limit=int(val("#limit-input")),
                      budget_mode=self.query_one("#budget-mode", Select).value,
                      count_mode=self.query_one("#count-mode", Select).value)
@@ -402,7 +446,7 @@ class InterviewApp(App):
         if not session or session.status == "ended":
             return
         wrong_provider = session.provider != self.provider.name
-        wrong_model = session.provider in {"openai", "chatgpt"} and session.model_name != self.provider.model_name
+        wrong_model = session.provider in {"openai", "chatgpt", "grok"} and session.model_name != self.provider.model_name
         wrong_profile = session.provider == "chatgpt" and session.auth_profile_id is not None and session.auth_profile_id != self._provider_profile_id()
         if wrong_profile:
             raise ValueError("종료하지 않은 회차는 저장된 ChatGPT 계정으로 재개해야 합니다. "
@@ -424,12 +468,81 @@ class InterviewApp(App):
             self.notify(f"저장 실패: {exc}", severity="error", timeout=8)
             return False
 
+    def _save_workspace(self, *, confirm: bool = False) -> bool:
+        original = self.project.brief
+        if not self.project.sessions:
+            try:
+                draft = self._brief_from_form(draft=True)
+            except (ValueError, ValidationError):
+                self.notify("준비 내용을 저장하려면 인터뷰 시간과 질문 수를 확인하세요.", severity="error")
+                return False
+            if draft == original:
+                if confirm:
+                    self.notify("저장할 변경이 없습니다.")
+                return True
+            self.project.brief = draft
+        if not self._save():
+            self.project.brief = original
+            return False
+        if confirm:
+            self.notify("프로젝트를 저장했습니다.")
+        return True
+
     def _refresh_project_picker(self) -> None:
         projects = self.storage.list_projects()
         self.query_one("#project-picker", Select).set_options(
             [(f"{p.brief.name} · {len(p.sessions)}회 · {p.id}", p.id) for p in projects])
+        recent = self.query_one("#home-recent", OptionList)
+        recent.clear_options().add_options(
+            Option(Text(f"{p.brief.name or '제목 없는 프로젝트'}   ·   {len(p.sessions)}회차"), id=p.id)
+            for p in projects[:5]
+        )
+        if projects:
+            recent.highlighted = 0
+        recent.display = bool(projects)
+        self.query_one("#home-empty").display = not projects
         for warning in self.storage.warnings:
             self.notify(warning, severity="warning", timeout=8)
+
+    @on(OptionList.OptionSelected, "#home-recent")
+    async def open_recent(self, event: OptionList.OptionSelected) -> None:
+        event.stop()
+        try:
+            if await self._switch_project(self.storage.load(event.option.id)):
+                self._open_current_view()
+        except (ValueError, RuntimeError) as exc:
+            self.notify(str(exc), severity="error")
+
+    def _open_current_view(self) -> None:
+        session = self.project.current
+        if session and session.status == "ended":
+            self.action_show_report()
+        elif session and session.analysis_mode == "post":
+            self.open_transcript_review(existing=True)
+        elif session and session.status == "active":
+            self.action_show_live()
+        else:
+            self.action_show_prepare()
+
+    @on(TabbedContent.TabActivated, "#tabs")
+    def update_workspace_keys(self, event: TabbedContent.TabActivated) -> None:
+        footer = self.query_one_optional("#workspace-keys", Static)
+        if footer is None or self._copilot_closing:
+            return
+        hints = {
+            "home": "Tab  항목 이동    Enter  열기    Ctrl+Q  종료",
+            "prepare": ("Ctrl+O  대화록 가져오기    Ctrl+Q  종료" if self.provider.name == "grok"
+                        else "Ctrl+G  초안 만들기    Ctrl+Enter  시작    Ctrl+O  대화록 가져오기"),
+            "live": "Enter  발화 입력    Ctrl+K  추천 보기    F5  추천 갱신    F8  종료",
+            "report": "Tab  도구 이동    Ctrl+S  저장    Ctrl+Q  종료",
+        }
+        footer.update(hints[event.pane.id])
+        if event.pane.id == "report":
+            self._render_report()
+
+    @on(EvidenceExplorer.BackRequested)
+    def leave_findings(self) -> None:
+        self.query_one("#report-picker", Select).focus()
 
     def _restore_view(self) -> None:
         self._fill_form()
@@ -461,7 +574,17 @@ class InterviewApp(App):
     @on(Button.Pressed)
     async def handle_button(self, event: Button.Pressed) -> None:
         action = event.button.id
-        if action == "chatgpt-connect":
+        if action == "home-example":
+            self.push_screen(ExampleScreen(), lambda _: self.query_one("#home-example").focus())
+        elif action == "home-import":
+            if self.project.sessions:
+                if not await self._switch_project(self._new_project()):
+                    return
+            self.open_transcript_review()
+        elif action in {"home-new", "new-project"}:
+            if await self._switch_project(self._new_project()):
+                self.action_show_prepare()
+        elif action == "chatgpt-connect":
             self.run_worker(self._connect_chatgpt(), group="chatgpt-auth", exit_on_error=False)
         elif action == "chatgpt-select":
             self.run_worker(self._select_chatgpt_account(), group="chatgpt-auth", exit_on_error=False)
@@ -527,17 +650,18 @@ class InterviewApp(App):
         elif action == "next-session":
             if self.project.current and self.project.current.status != "ended":
                 self.notify("현재 회차를 종료한 후 다음 인터뷰를 준비하세요.")
+            elif self.provider.name == "grok":
+                self.open_transcript_review()
             else:
                 self.query_one("#tabs", TabbedContent).active = "prepare"
                 self.query_one("#role-input", Input).focus()
                 self.notify("대상 역할·일정·조건을 바꾸고 초안을 만드세요. 이전 회차를 함께 반영합니다.")
-        elif action == "new-project":
-            await self._switch_project(Project())
         elif action == "load-project":
             ident = self.query_one("#project-picker", Select).value
             if isinstance(ident, str):
                 try:
-                    await self._switch_project(self.storage.load(ident))
+                    if await self._switch_project(self.storage.load(ident)):
+                        self._open_current_view()
                 except Exception as exc:
                     self.notify(f"불러오기 실패: {exc}", severity="error")
 
@@ -550,11 +674,11 @@ class InterviewApp(App):
         if self.is_mounted and not self._copilot_closing and self.query("#report-picker"):
             self._render_report()
 
-    async def _switch_project(self, project: Project) -> None:
+    async def _switch_project(self, project: Project) -> bool:
         self._validate_project_provider(project)
         if self._finishing:
             self.notify("회차 정리를 마친 후 프로젝트를 변경하세요.")
-            return
+            return False
         self._paused = True
         await self._stop_mic()
         self._plan_generation += 1
@@ -564,17 +688,21 @@ class InterviewApp(App):
             await asyncio.gather(self._analysis_task, return_exceptions=True)
             self._analysis_task = None
         self._analysis_pending = False
-        if self.project.sessions and not self._save():
+        if not self._save_workspace():
             self._render_live()
-            return
+            return False
         self.project = project
         self._analysis_error = ""
         self._analysis_pending = False
         self._save_failed = False
         self._restore_view()
         self._refresh_project_picker()
+        return True
 
     async def generate_plan(self) -> None:
+        if self.provider.name == "grok":
+            self.notify("Grok은 완료된 대화록을 분석합니다. Ctrl+O로 파일을 가져오세요.")
+            return
         if self._auth_connecting:
             self.notify("ChatGPT 연결 관리를 마친 후 초안을 만드세요.")
             return
@@ -628,6 +756,9 @@ class InterviewApp(App):
             self.query_one("#generate", Button).disabled = False
 
     def start_session(self) -> bool:
+        if self.provider.name == "grok":
+            self.open_transcript_review()
+            return False
         if self._auth_connecting:
             self.notify("ChatGPT 연결 관리를 마친 후 인터뷰를 시작하세요.")
             return False
@@ -673,7 +804,7 @@ class InterviewApp(App):
                 self.notify("진행 중인 인터뷰를 종료한 후 사후 분석 회차를 만드세요.")
                 return False
             try:
-                brief = self._brief_from_form()
+                brief = self._brief_from_form(post=True)
             except (ValueError, ValidationError):
                 self.notify("이름·조사 목적·대상 역할과 시간·질문 수를 확인하세요.", severity="error")
                 return False
@@ -859,6 +990,7 @@ class InterviewApp(App):
                 state = "미분석 · 대화록 검토에서 분석하세요"
             text = f"{scope} · {state} · {saved}"
         self.query_one("#analysis-status", Static).update(text)
+        self.query_one("#report-explorer", EvidenceExplorer).refresh_freshness()
         if isinstance(self.screen, TranscriptReviewScreen):
             self.screen.update_status()
 
@@ -938,8 +1070,8 @@ class InterviewApp(App):
             if now - self._last_saved >= 10:
                 self._save()
                 self._last_saved = now
+            self._render_live()
         self._last_tick = now
-        self._render_live()
 
     def _selected_report_session(self) -> Session | None:
         value = self.query_one("#report-picker", Select).value
@@ -947,6 +1079,9 @@ class InterviewApp(App):
 
     def _render_report(self) -> None:
         s = self._selected_report_session()
+        self.query_one("#report-explorer", EvidenceExplorer).show_session(s)
+        for ident in ("export", "next-session", "report-notes", "report-full"):
+            self.query_one(f"#{ident}").disabled = not s
         self.query_one("#reopen-post-review", Button).disabled = not (s and s is self.project.current and s.analysis_mode == "post")
         if s:
             self.query_one("#report-preview", Markdown).update(render_report(self.project, s))
@@ -978,24 +1113,32 @@ class InterviewApp(App):
         self.start_session()
 
     def action_focus_coach(self) -> None:
+        if self.provider.name == "grok":
+            return
         self.query_one("#tabs", TabbedContent).active = "live"
         self.query_one("#coach-pane", VerticalScroll).focus()
 
     def action_show_live(self) -> None:
+        if self.provider.name == "grok":
+            return
         self.query_one("#tabs", TabbedContent).active = "live"
         self.query_one("#turn-input", Input).focus()
 
     def action_show_report(self) -> None:
         self._render_report()
         self.query_one("#tabs", TabbedContent).active = "report"
-        self.query_one("#report-picker", Select).focus()
+        self.call_after_refresh(self._focus_result)
+
+    def _focus_result(self) -> None:
+        tabs = self.query_one_optional("#tabs", TabbedContent)
+        if tabs is not None and tabs.active == "report" and self.screen is tabs.screen:
+            self.query_one("#report-explorer", EvidenceExplorer).focus_findings()
 
     def action_save_project(self) -> None:
         if isinstance(self.screen, TranscriptReviewScreen) and not self.screen.apply_editor():
             return
-        if self._save():
+        if self._save_workspace(confirm=True):
             self._refresh_project_picker()
-            self.notify("프로젝트를 저장했습니다.")
         self._render_live()
 
     def action_toggle_pause(self) -> None:
@@ -1035,6 +1178,11 @@ class InterviewApp(App):
         if self.add_turn(Turn(**values, source="demo", question_count=infer_question_count(values['text'], values['speaker']))):
             self._demo_cursor += 1
 
+    def check_action(self, action: str, parameters: tuple[object, ...]) -> bool | None:
+        if isinstance(self.screen, ExampleScreen) and action != "quit":
+            return False
+        return super().check_action(action, parameters)
+
     def action_finish(self) -> None:
         if isinstance(self.screen, TranscriptReviewScreen):
             if not self.screen.apply_editor() or not self._save():
@@ -1063,8 +1211,7 @@ class InterviewApp(App):
             self._render_report()
             self._render_live()
             self._refresh_project_picker()
-            self.query_one("#tabs", TabbedContent).active = "report"
-            self.query_one("#report-picker", Select).focus()
+            self.action_show_report()
         finally:
             self._finishing = False
 
@@ -1141,7 +1288,7 @@ class InterviewApp(App):
                 task.cancel()
                 await asyncio.gather(task, return_exceptions=True)
         self._analysis_pending = False
-        if self.project.sessions and not self._save():
+        if not self._save_workspace():
             self.notify("저장에 실패해 종료하지 않았습니다. 저장 경로를 확인한 뒤 Ctrl+S로 재시도하세요.", severity="error", timeout=10)
             self._render_live()
             return

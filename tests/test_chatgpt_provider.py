@@ -253,6 +253,7 @@ async def test_actual_subscription_stream_failure_keeps_tui_raw_input(tmp_path):
                            http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle)))
 
     app = InterviewApp(ChatGPTProvider("account-model", FakeAuth(), client_factory=factory), tmp_path)
+    app.project.brief = Brief()  # Fictional brief for the streaming failure case.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="구독 한도 오류에도 보존할 원문입니다."))

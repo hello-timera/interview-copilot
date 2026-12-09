@@ -1,4 +1,4 @@
-"""Explicit demo rules and an optional OpenAI structured-output provider."""
+"""Offline demo rules and structured-output analysis shared by API providers."""
 
 from __future__ import annotations
 
@@ -400,19 +400,25 @@ def instructions_for_task(task: str | None) -> str:
 
 class OpenAIProvider:
     name = "openai"
+    api_key_env = "OPENAI_API_KEY"
 
     def __init__(self, model: str, *, api_key: str | None = None, client: Any | None = None):
         if not model.strip():
-            raise ProviderError("사용할 모델을 --model 또는 OPENAI_MODEL로 지정하세요.")
+            raise ProviderError("사용할 모델을 --model로 지정하세요.")
         self.model_name = model
         if client is not None:
             self.client = client
         else:
-            key = api_key or os.environ.get("OPENAI_API_KEY")
-            if not key:
-                raise ProviderError("OPENAI_API_KEY가 없습니다. 환경변수에 설정하거나 demo 모드로 실행하세요.")
-            from openai import AsyncOpenAI
-            self.client = AsyncOpenAI(api_key=key, timeout=35.0, max_retries=0)
+            key = api_key or os.environ.get(self.api_key_env)
+            if not key or not key.strip():
+                raise ProviderError(f"{self.api_key_env} 환경변수를 설정한 뒤 다시 실행하세요. "
+                                    "키 없이 예시를 보려면 interview-copilot --demo를 실행하세요.")
+            self.client = self._api_client(key)
+
+    @staticmethod
+    def _api_client(key: str):
+        from openai import AsyncOpenAI
+        return AsyncOpenAI(api_key=key, timeout=35.0, max_retries=0)
 
     async def _parse(self, output_type: type, payload: dict) -> Any:
         try:
@@ -425,7 +431,7 @@ class OpenAIProvider:
                 max_output_tokens=7000,
             )
             result = response.output_parsed
-            if result is None:
+            if result is None or getattr(response, "status", "completed") != "completed":
                 raise ProviderError("AI가 완전한 구조화 결과를 반환하지 않았습니다. 입력을 줄이거나 다시 시도하세요.")
             return result
         except ProviderError:
@@ -433,7 +439,7 @@ class OpenAIProvider:
         except Exception as error:
             name = type(error).__name__
             if name == "AuthenticationError":
-                message = "API 인증에 실패했습니다. OPENAI_API_KEY 설정을 확인하세요."
+                message = f"API 인증에 실패했습니다. {self.api_key_env} 설정을 확인한 뒤 다시 실행하세요."
             elif name == "RateLimitError":
                 message = "API 요청 한도 또는 사용 가능 잔액을 확인하세요. 대화는 로컬에 유지됩니다."
             elif name in {"APITimeoutError", "TimeoutError"}:

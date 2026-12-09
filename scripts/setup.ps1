@@ -93,7 +93,7 @@ try {
     Invoke-Checked -Command $VenvCli -Arguments @('--version')
 } finally { Pop-Location }
 Write-Host ''
-Write-Host 'Installation complete. Run:'
-Write-Host "  & `"$VenvCli`" --provider chatgpt"
-Write-Host 'Offline demo:'
+Write-Host 'Installation complete. Explore the sample interview (no account needed):'
 Write-Host "  & `"$VenvCli`" --demo"
+Write-Host 'To work with ChatGPT:'
+Write-Host "  & `"$VenvCli`" --provider chatgpt"

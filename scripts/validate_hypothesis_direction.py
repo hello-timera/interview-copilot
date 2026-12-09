@@ -144,6 +144,7 @@ async def exercise_tui(provider: ObservedProvider, run_dir: Path) -> dict:
     source.write_bytes(RAW.encode("utf-8"))
     app = InterviewApp(provider, run_dir / "data")
     async with app.run_test(size=(110, 36)) as pilot:
+        app.query_one("#role-input", Input).value = "정산 실무자"
         app.query_one("#name-input", Input).value = "가상 대화록 · 실제 ChatGPT 방향 검증"
         app.query_one("#objective-input", Input).value = "정산 지연의 조건을 구분하고 다음 인터뷰에서 확인할 기록과 역할을 정한다."
         app.query_one("#background-input", TextArea).load_text(NOTICE + " 증빙 대기와 승인 단계의 다른 설명을 함께 검토한다.")

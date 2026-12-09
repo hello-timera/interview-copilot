@@ -1,14 +1,40 @@
-# Interview Copilot TUI
+# Interview Copilot
 
-사람이 인터뷰를 진행하고, AI가 준비·다음 질문·근거 정리를 돕는 한국어 터미널 앱입니다. **준비 → 텍스트 대화 → 추천 갱신 → 보고서 → 다음 인터뷰**를 하나의 로컬 프로젝트에서 이어갑니다. 이미 끝난 인터뷰는 **대화록 가져오기 → 화자·발화 검토 → 사후 분석**으로 처리할 수 있습니다.
+Interview Copilot is a Korean-language research tool for people who conduct interviews. Open a finding, read the participant’s exact words, then jump to the surrounding conversation. The terminal app is a working **prototype** for testing that workflow. Once the prototype has been validated, we’ll explore integrating it with other platforms.
 
-버전 **0.4.1** · Python **3.11 이상** · 권장 Python **3.12**.
+**터미널 프로토타입 · v0.5.0**
+
+사람이 인터뷰를 진행하고, 발화에서 근거를 찾아 다음 질문을 정하는 과정을 시험하는 앱입니다. 현재 제공하는 화면은 한국어 터미널 앱이며, 프로토타입 검증을 마친 뒤 다른 플랫폼과의 연동도 검토할 예정입니다.
+
+![Actual terminal recording showing a finding, its supporting quote and the surrounding Korean interview turns](docs/interview-demo.gif)
+
+### Try the example
+
+After installation, launch the offline workspace with one command. The built-in interview and its findings are fictional, authored examples. No account or API key is needed.
+
+```sh
+.venv/bin/interview-copilot --demo
+```
+
+Open **예시 결과 열기** (Open example). Select a finding to read its citations, then select a citation to open the transcript. Use the arrow keys and Enter, or click a row. Esc takes you back to the same selection.
+
+| In the example | English translation |
+| --- | --- |
+| Finding | Waiting for missing documents contributed to a late settlement. |
+| Participant · turn 4 | “The missing supporting documents didn’t arrive, so I waited until the next day.” |
+| Follow-up question | When did you request the missing documents, and when did you receive them? |
+
+The second finding considers whether the approver is regularly slow. In turn 7 the participant describes another account that the **same approver processed within 30 minutes**. You can inspect that counterexample alongside the original claim. [Fictional source transcript](examples/acceptance/session-1.jsonl)
+
+### Grok integration status
+
+The Grok provider analyzes reviewed transcripts through the xAI Responses API. Its request and evidence-checking paths have offline tests using simulated responses. **Live Grok verification is pending.** Once program approval and API access are available, we plan to run the same fictional transcript and publish the resulting report with the model and run date. [Verification log](docs/VALIDATION.md)
 
 ## 다른 컴퓨터에서 설치
 
 필요한 것: Python 3.11 이상, Git, UTF-8 터미널. 아래 복제 예제는 GitHub CLI(`gh`)를 사용하며, 미설치라면 Git 인증을 설정하고 아래의 `git clone` 대안을 사용할 수 있습니다. ChatGPT 구독 연결에는 브라우저와 지원되는 ChatGPT 계정이 필요합니다. 데모는 계정 없이 실행됩니다.
 
-이 저장소가 비공개라면 내려받는 컴퓨터에서도 접근 가능한 GitHub 계정으로 로그인해야 합니다. GitHub CLI를 사용하는 경우 먼저 `gh auth login`을 실행합니다.
+공개 저장소는 아래 `git clone` 명령으로 복제할 수 있습니다. GitHub CLI를 사용하면 먼저 `gh auth login`으로 로그인하세요.
 
 ### macOS / Linux
 
@@ -16,7 +42,7 @@
 gh repo clone hello-timera/interview-copilot
 cd interview-copilot
 bash scripts/setup.sh
-.venv/bin/interview-copilot --provider chatgpt
+.venv/bin/interview-copilot --demo
 ```
 
 Git 인증이 이미 설정되어 있다면 첫 명령 대신 다음을 사용할 수 있습니다.
@@ -34,7 +60,7 @@ Linux에서 `venv` 모듈이 없다는 오류가 나면 해당 배포판의 Pyth
 ```bash
 python3.12 -m venv .venv
 .venv/bin/python -m pip install .
-.venv/bin/interview-copilot --provider chatgpt
+.venv/bin/interview-copilot --demo
 ```
 
 `python3.12`가 없고 `python3 --version`이 3.11 이상이면 `python3`를 사용해도 됩니다.
@@ -45,7 +71,7 @@ python3.12 -m venv .venv
 gh repo clone hello-timera/interview-copilot
 cd interview-copilot
 powershell -File scripts/setup.ps1
-.\.venv\Scripts\interview-copilot.exe --provider chatgpt
+.\.venv\Scripts\interview-copilot.exe --demo
 ```
 
 PowerShell 7에서는 `pwsh -File scripts/setup.ps1`도 사용할 수 있습니다. 실행 정책 때문에 스크립트가 차단되면 다음 수동 명령을 사용합니다.
@@ -53,7 +79,7 @@ PowerShell 7에서는 `pwsh -File scripts/setup.ps1`도 사용할 수 있습니�
 ```powershell
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install .
-.\.venv\Scripts\interview-copilot.exe --provider chatgpt
+.\.venv\Scripts\interview-copilot.exe --demo
 ```
 
 Python 3.11을 설치했다면 `py -3.11`로 바꿉니다. Windows Terminal 등 UTF-8을 지원하는 터미널을 권장합니다.
@@ -68,6 +94,16 @@ Python 3.11을 설치했다면 `py -3.11`로 바꿉니다. Windows Terminal 등 
 Windows에서는 `.venv/bin/interview-copilot` 대신 `.\.venv\Scripts\interview-copilot.exe`를 사용합니다. 이후 명령도 같은 방식으로 바꿉니다.
 
 macOS에서는 설치 후 `start-chatgpt.command` 또는 `start-demo.command`를 더블클릭해 실행할 수 있습니다. 다른 컴퓨터의 `.venv`를 복사하지 말고 각 컴퓨터에서 새로 설치하세요.
+
+## Grok으로 내 대화록 분석
+
+xAI API 키를 로컬 환경변수 `XAI_API_KEY`에 설정한 뒤 실행합니다. 기본 모델은 `grok-4.7`이며 `--model`로 지정할 수 있습니다.
+
+```sh
+.venv/bin/interview-copilot --provider grok --import-transcript examples/acceptance/session-1.jsonl
+```
+
+파일을 미리 보고 화자와 발화를 검토하세요. **검토본 분석**을 선택하면 검토한 대화와 프로젝트 맥락을 xAI로 전송합니다. 근거가 연결된 가설은 지지·반례 방향을 한 번 더 점검할 수 있습니다. 결과에서 인용을 선택하면 해당 발화의 앞뒤 문맥을 볼 수 있습니다. Grok은 현재 완료된 대화록의 사후 분석에 사용합니다.
 
 ## ChatGPT 로그인과 구독 사용량
 
@@ -114,7 +150,9 @@ macOS에서는 설치 후 `start-chatgpt.command` 또는 `start-demo.command`를
 .venv/bin/interview-copilot --demo
 ```
 
-1. 준비 화면에서 조건을 입력하고 `Ctrl+G`로 초안을 만듭니다.
+홈에서 **예시 결과 열기**를 선택하면 저장된 기록을 건드리지 않고 가상 결과를 탐색할 수 있습니다. 직접 한 회차를 진행하려면 아래 순서를 따르세요.
+
+1. 홈에서 **새 인터뷰 시작**을 선택하고 프로젝트 이름·조사 목적·대상 역할을 입력한 뒤 `Ctrl+G`로 초안을 만듭니다.
 2. 초안을 확인한 뒤 `Ctrl+Enter`로 시작합니다.
 3. 화자를 선택해 발화를 입력하거나 `예시 발화 F7` 버튼을 누릅니다.
 4. `회차 종료 F8`로 결과를 확인하고 Markdown 보고서를 내보냅니다.
@@ -163,11 +201,11 @@ macOS에서는 설치 후 `start-chatgpt.command` 또는 `start-demo.command`를
 
 ## 대화록 가져오기와 사후 분석
 
-완료된 인터뷰를 분석할 때는 준비 화면에서 목적·배경·대상 역할을 입력하고 **대화록 가져오기·사후 분석**을 누릅니다. **Ctrl+O**로도 열 수 있습니다. 초안 생성이나 타이머 시작은 필요하지 않습니다. 기존 실시간 회차가 진행 중이면 먼저 종료합니다.
+홈에서 **내 대화록 가져오기**를 선택하면 새 프로젝트가 열립니다. 기존 인터뷰를 이어서 검토하려면 **최근 프로젝트**에서 선택하세요. 준비 화면에서 조사 목적·배경·역할을 먼저 입력할 수도 있습니다. 같은 프로젝트의 검토 화면은 **Ctrl+O**로 엽니다.
 
-1. **가져오기**에서 UTF-8 `.txt`·`.md`·`.jsonl` 파일 경로를 입력해 **파일 미리보기**를 누르거나, 대화록을 붙여넣고 **붙여넣기 미리보기**를 누릅니다.
-2. 미리보기를 확인하고 **검토 목록에 추가**합니다. 이때 원본과 발화를 로컬에 저장하며 AI는 호출하지 않습니다.
-3. **화자·발화 검토**에서 행을 클릭하거나 Enter로 선택합니다. 역할·문장·주질문/꼬리질문을 고치고 **발화 수정 저장**을 누릅니다. 같은 화자 이름은 **역할 일괄 적용**으로 지정할 수 있습니다.
+1. **대화록 선택**에서 UTF-8 `.txt`·`.md`·`.jsonl` 파일 경로를 입력해 **파일 미리보기**를 누르거나, 대화록을 붙여넣고 **붙여넣기 미리보기**를 누릅니다.
+2. 미리보기를 확인하고 **화자 검토로**합니다. 이때 원본과 발화를 로컬에 저장하며 AI는 호출하지 않습니다.
+3. **화자 검토 · 분석**에서 행을 클릭하거나 Enter로 선택합니다. 역할·문장·주질문/꼬리질문을 고치고 **수정 저장**을 누릅니다. 같은 화자 이름은 **역할 적용**으로 지정할 수 있습니다.
 4. **검토본 분석**을 누릅니다. 선택한 발화의 수정 내용을 먼저 저장하고 전체 검토본을 분석합니다. 실제 AI 모드는 근거가 연결된 가설이 있으면 지지·반례 방향을 점검하는 요청을 한 번 더 보냅니다. 분석 중에도 검토·수정할 수 있습니다. 수정된 경우 이전 응답을 버리고 다시 분석 버튼을 누를 때까지 기다립니다.
 5. **결과 보기**에서 근거·문제 정의 초안·가설·상충 진술·미확인 내용·다음 인터뷰를 검토하고 Markdown으로 내보냅니다. 수정하려면 **대화록 검토**로 돌아갑니다. 회차 종료(F8) 후에는 읽기 전용이며, **다음 인터뷰 준비**로 이전 근거와 검토 메모를 이어갑니다.
 
