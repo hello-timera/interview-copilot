@@ -68,7 +68,7 @@ cd -- "$project_root"
 "$venv_dir/bin/python" -m pip install "$package"
 "$venv_dir/bin/python" -m pip check
 "$venv_dir/bin/interview-copilot" --version
-printf '\n%s\n' 'Installation complete. Run:'
-printf '  "%s" --provider chatgpt\n' "$venv_dir/bin/interview-copilot"
-printf '%s\n' 'Offline demo:'
+printf '\n%s\n' 'Installation complete. Explore the sample interview (no account needed):'
 printf '  "%s" --demo\n' "$venv_dir/bin/interview-copilot"
+printf '%s\n' 'To work with ChatGPT:'
+printf '  "%s" --provider chatgpt\n' "$venv_dir/bin/interview-copilot"

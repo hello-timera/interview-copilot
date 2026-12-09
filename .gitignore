@@ -83,3 +83,6 @@
 !/examples/session-2.jsonl
 !/examples/acceptance/session-1.jsonl
 !/examples/acceptance/session-2.jsonl
+
+# Recording of the built-in fictional example for the public README.
+!/docs/interview-demo.gif

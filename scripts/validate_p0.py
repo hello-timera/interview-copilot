@@ -15,7 +15,7 @@ from textual.widgets import Button, Input, Static, TextArea
 
 from interview_copilot.app import InterviewApp
 from interview_copilot.engine import question_count
-from interview_copilot.models import Turn
+from interview_copilot.models import Brief, Turn
 from interview_copilot.providers import DemoProvider
 from interview_copilot.reports import export_report
 from interview_copilot.storage import Storage
@@ -29,6 +29,7 @@ async def replay(output: Path) -> dict:
     output.mkdir(parents=True, exist_ok=True)
     data = output / "data"
     app = InterviewApp(DemoProvider(), data)
+    app.project.brief = Brief()  # Use the fictional acceptance scenario.
     reports = []
     scope = []
     async with app.run_test(size=(130, 45)) as pilot:

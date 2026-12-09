@@ -6,7 +6,7 @@ from textual.widgets import Button, Collapsible, Input, Select, Static
 
 from interview_copilot.app import InterviewApp
 from interview_copilot.engine import question_count
-from interview_copilot.models import Project, Recommendation, Turn
+from interview_copilot.models import Brief, Project, Recommendation, Turn
 from interview_copilot.providers import DemoProvider, ProviderError
 from interview_copilot.storage import Storage
 
@@ -42,6 +42,7 @@ class ControlledProvider(DemoProvider):
 
 async def test_optional_context_round_trip_and_independent_session_settings(tmp_path):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(80, 30)) as pilot:
         assert app._brief_from_form().organization_size == ""
         assert app._brief_from_form().interviewer_expertise == "unknown"
@@ -76,6 +77,7 @@ async def test_optional_context_round_trip_and_independent_session_settings(tmp_
 async def test_pending_analysis_shows_scope_and_accepts_keyboard_input(tmp_path):
     provider = ControlledProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(80, 30)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="지난 금요일에 20분 작업했어요."))
@@ -110,6 +112,7 @@ async def test_pending_analysis_shows_scope_and_accepts_keyboard_input(tmp_path)
 async def test_speaker_correction_invalidates_inflight_analysis_with_same_turn_count(tmp_path, monkeypatch):
     provider = ControlledProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     summaries = []
     original_save = app.storage.save
 
@@ -145,6 +148,7 @@ async def test_failed_analysis_retains_previous_result_and_retries_in_same_mode(
     provider.name = "openai"
     provider.model_name = "mock-only"
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="지난주 작업에 20분 걸렸어요."))
@@ -170,6 +174,7 @@ async def test_failed_analysis_retains_previous_result_and_retries_in_same_mode(
 async def test_storage_failure_is_not_displayed_as_saved(tmp_path, monkeypatch):
     provider = ControlledProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         original_save = app.storage.save
@@ -193,6 +198,7 @@ async def test_storage_failure_is_not_displayed_as_saved(tmp_path, monkeypatch):
 
 async def test_manual_question_budget_accumulates_only_selected_question_kind(tmp_path):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.query_one("#count-override", Input).value = "4"
@@ -213,6 +219,7 @@ async def test_manual_question_budget_accumulates_only_selected_question_kind(tm
 
 async def test_compact_terminal_keyboard_start_and_input_after_budget_exhaustion(tmp_path):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(80, 30)) as pilot:
         app.query_one("#limit-input", Input).value = "1"
         app.query_one("#budget-mode", Select).value = "hard"
@@ -242,6 +249,7 @@ async def test_compact_terminal_keyboard_start_and_input_after_budget_exhaustion
 async def test_project_switch_cancels_old_analysis_and_resets_visible_scope(tmp_path):
     provider = ControlledProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         old_project_id = app.project.id
@@ -267,6 +275,7 @@ async def test_project_switch_cancels_old_analysis_and_resets_visible_scope(tmp_
 async def test_resume_keeps_unanalyzed_speaker_revision_visible(tmp_path):
     provider = ControlledProvider()
     app = InterviewApp(provider, tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         app.add_turn(Turn(speaker="participant", text="지난주 작업에 20분 걸렸어요."))
@@ -292,6 +301,7 @@ async def test_resume_keeps_unanalyzed_speaker_revision_visible(tmp_path):
 
 async def test_answered_topic_does_not_automatically_release_follow_up_pin(tmp_path):
     app = InterviewApp(DemoProvider(), tmp_path)
+    app.project.brief = Brief()  # Fictional settlement brief for this interview scenario.
     async with app.run_test(size=(130, 45)) as pilot:
         await app.generate_plan()
         source = Turn(speaker="participant", text="지난주 작업에 20분 걸렸어요.")
