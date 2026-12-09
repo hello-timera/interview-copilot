@@ -525,6 +525,9 @@ class InterviewApp(App):
 
     @on(TabbedContent.TabActivated, "#tabs")
     def update_workspace_keys(self, event: TabbedContent.TabActivated) -> None:
+        footer = self.query_one_optional("#workspace-keys", Static)
+        if footer is None or self._copilot_closing:
+            return
         hints = {
             "home": "Tab  항목 이동    Enter  열기    Ctrl+Q  종료",
             "prepare": ("Ctrl+O  대화록 가져오기    Ctrl+Q  종료" if self.provider.name == "grok"
@@ -532,7 +535,9 @@ class InterviewApp(App):
             "live": "Enter  발화 입력    Ctrl+K  추천 보기    F5  추천 갱신    F8  종료",
             "report": "Tab  도구 이동    Ctrl+S  저장    Ctrl+Q  종료",
         }
-        self.query_one("#workspace-keys", Static).update(hints[event.pane.id])
+        footer.update(hints[event.pane.id])
+        if event.pane.id == "report":
+            self._render_report()
 
     @on(EvidenceExplorer.BackRequested)
     def leave_findings(self) -> None:

@@ -1,7 +1,7 @@
 import asyncio
 
 import pytest
-from textual.widgets import Button, Input, Static, TabbedContent, TextArea
+from textual.widgets import Button, Input, Static, TabbedContent, TabPane, TextArea
 
 from interview_copilot.app import InterviewApp
 from interview_copilot.providers import DemoProvider, ProviderError
@@ -90,10 +90,15 @@ async def test_demo_review_explains_local_processing_and_invalidates_preview(tmp
         await pilot.press("enter")
         await pilot.pause()
         assert screen.focused.id == "post-append"
+        # A change notification can arrive after this exact file was previewed.
+        entry.post_message(Input.Changed(entry, entry.value))
+        await pilot.pause()
+        assert screen.parsed is not None
         entry.value = str(tmp_path / "missing.txt")
+        # Check the actual inputs at acceptance even if Changed is still queued.
+        assert not screen.append_preview()
         await pilot.pause()
         assert not screen.query_one("#post-append").display
-        assert not screen.append_preview()
         entry.focus()
         await pilot.press("enter")
         await pilot.pause()
@@ -112,6 +117,12 @@ async def test_end_reviewed_session_returns_to_results(use_keyboard, tmp_path):
         assert not review.query_one("#post-finish").display
         review.preview_text("참여자: 자료를 기다렸어요.")
         assert review.append_preview()
+        # Deliver the previous pane's focus event after accepting the preview,
+        # just as slow remote terminals can deliver it after the tab switch.
+        previous_step = review.query_one("#post-import", TabPane)
+        previous_step.post_message(TabPane.Focused(previous_step))
+        await pilot.pause()
+        assert review.query_one("#post-tabs", TabbedContent).active == "post-review"
         review.action_analyze()
         await app.wait_for_analysis()
         await pilot.pause()

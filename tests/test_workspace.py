@@ -117,3 +117,21 @@ async def test_partial_preparation_is_saved_before_first_interview(tmp_path, key
         assert saved.brief.name == "배차 지연 조사"
         assert saved.brief.objective == "배차가 늦어진 최초 시점 찾기"
         assert not saved.sessions and saved.brief.respondent_role == ""
+
+
+async def test_switching_to_result_tab_loads_the_latest_findings(tmp_path):
+    sample = example_session()
+    project = Project(brief=sample.brief_snapshot, sessions=[sample])
+    Storage(tmp_path).save(project)
+    app = InterviewApp(DemoProvider(), tmp_path, project_id=project.id)
+    async with app.run_test(size=(120, 40)) as pilot:
+        tabs = app.query_one("#tabs", TabbedContent)
+        await pilot.pause()
+        await pilot.click("#--content-tab-prepare")
+        await pilot.pause()
+        assert tabs.active == "prepare"
+        app.project.current.analysis.hypotheses.pop()
+        await pilot.click("#--content-tab-report")
+        await pilot.pause()
+        findings = app.query_one("#report-explorer .ev-findings", OptionList)
+        assert tabs.active == "report" and findings.option_count == 1

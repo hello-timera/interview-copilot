@@ -24,6 +24,16 @@ ROLES = [("진행자", "interviewer"), ("참여자", "participant"), ("미분류
 ROLE_NAMES = {value: label for label, value in ROLES}
 
 
+class ReviewStep(TabPane):
+    """Only explicit tab selection or accepting a preview should change steps."""
+
+    @on(TabPane.Focused)
+    def keep_selected_step(self, event: TabPane.Focused) -> None:
+        # Textual queues this notification; focus from the previous step can
+        # otherwise reopen its hidden pane after the user accepts a preview.
+        event.stop()
+
+
 class TranscriptReviewScreen(Screen):
     """Imports and edits save locally; analysis requires a separate action."""
 
@@ -62,8 +72,10 @@ class TranscriptReviewScreen(Screen):
         super().__init__()
         self.initial_path = path
         self.parsed = None
+        self._preview_inputs: tuple[str, str] | None = None
         self._selected_id: str | None = None
         self._refreshing = False
+        self._controls_ready = asyncio.Event()
 
     @property
     def copilot(self) -> InterviewApp:
@@ -80,7 +92,7 @@ class TranscriptReviewScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Static("대화록 분석", id="post-help", markup=False)
         with TabbedContent(initial="post-review" if self.session and self.session.turns else "post-import", id="post-tabs"):
-            with TabPane("대화록 선택", id="post-import"):
+            with ReviewStep("대화록 선택", id="post-import"):
                 with VerticalScroll():
                     yield Label("파일로 가져오기", classes="post-label")
                     with HorizontalScroll(classes="post-row"):
@@ -90,7 +102,7 @@ class TranscriptReviewScreen(Screen):
                     yield TextArea("", placeholder="진행자: 최근 사례를 들려주세요.\n참여자: 지난주에 있었던 일입니다.", id="post-source")
                     yield Button("붙여넣기 미리보기", id="post-parse")
                     yield Static("", id="post-preview", markup=False)
-            with TabPane("화자 검토 · 분석", id="post-review"):
+            with ReviewStep("화자 검토 · 분석", id="post-review"):
                 yield Static("", id="post-summary", markup=False)
                 with VerticalScroll():
                     yield DataTable(id="post-turns", cursor_type="row", zebra_stripes=True)
@@ -129,11 +141,14 @@ class TranscriptReviewScreen(Screen):
             for ident in ("post-map-label", "post-map-role", "post-edit-role", "post-edit-kind", "post-path"):
                 self.query_one(f"#{ident}").disabled = True
         self.call_after_refresh(self._focus_stage)
+        self._controls_ready.set()
 
     def _focus_stage(self) -> None:
+        if not self.is_active:
+            return
         self.update_status()
         reviewing = self.query_one("#post-tabs", TabbedContent).active == "post-review"
-        self.query_one("#post-turns" if reviewing else "#post-path").focus()
+        self.set_focus(self.query_one("#post-turns" if reviewing else "#post-path"))
 
     @on(TabbedContent.TabActivated, "#post-tabs")
     def stage_changed(self) -> None:
@@ -303,14 +318,21 @@ class TranscriptReviewScreen(Screen):
     @on(TextArea.Changed, "#post-source")
     @on(Input.Changed, "#post-path")
     def source_changed(self) -> None:
-        if self.is_mounted:
-            self.parsed = None
-            preview = self.query_one("#post-preview", Static)
-            preview.update("")
-            preview.display = False
+        if self.is_mounted and self.is_active:
+            if self._preview_inputs is not None and self._current_inputs() != self._preview_inputs:
+                self._discard_preview()
             self.update_status()
 
+    def _current_inputs(self) -> tuple[str, str]:
+        return self.query_one("#post-path", Input).value, self.query_one("#post-source", TextArea).text
+
+    def _discard_preview(self) -> None:
+        self.parsed = None
+        self._preview_inputs = None
+        self.query_one("#post-preview").display = False
+
     def _show_preview(self, message: str, *, problem: bool = False) -> None:
+        self._preview_inputs = self._current_inputs()
         preview = self.query_one("#post-preview", Static)
         preview.update(message)
         preview.display = True
@@ -330,11 +352,15 @@ class TranscriptReviewScreen(Screen):
         warnings = "\n".join(self.parsed.warnings)
         self._show_preview(f"미리보기 · 발화 {len(self.parsed.turns)}개 · 화자 미분류 {unknown}개\n{sample}\n{warnings}".rstrip())
         if self.editable:
-            self.query_one("#post-append", Button).focus()
+            self.set_focus(self.query_one("#post-append", Button))
         return True
 
     async def read_file(self) -> None:
-        path = Path(self.query_one("#post-path", Input).value.strip()).expanduser()
+        # A CLI-prefilled screen may already be on the stack while its table
+        # and actions are still mounting.
+        await self._controls_ready.wait()
+        selected_inputs = self._current_inputs()
+        path = Path(selected_inputs[0].strip()).expanduser()
         try:
             if path.suffix.lower() not in {".txt", ".md", ".jsonl"}:
                 raise ValueError(".txt, .md, .jsonl 파일을 선택하세요.")
@@ -345,30 +371,35 @@ class TranscriptReviewScreen(Screen):
                     raise ValueError("파일은 2MB 이하로 나누어 가져오세요.")
                 return content.decode("utf-8")
             raw = await asyncio.to_thread(read)
-            self.preview_text(raw, path.name)
+            if self.is_active and selected_inputs == self._current_inputs():
+                self.preview_text(raw, path.name)
         except (OSError, UnicodeError, ValueError) as exc:
+            if not self.is_active or selected_inputs != self._current_inputs():
+                return
             self.parsed = None
             self._show_preview(f"파일 읽기 실패 · {exc}\n경로와 UTF-8 형식을 확인하고 다시 미리보세요.", problem=True)
 
     def append_preview(self) -> bool:
+        if self._current_inputs() != self._preview_inputs:
+            self._discard_preview()
+            self.update_status()
+            return False
         if not self.editable or not self.parsed or not self.apply_editor():
             return False
         try:
             changed = append_import(self.session, self.parsed)
-            if changed:
-                self.copilot.post_transcript_changed()
-                self.refresh_turns()
-                self.query_one("#post-tabs", TabbedContent).active = "post-review"
-                self.parsed = None
-                self.query_one("#post-preview").display = False
-                self.update_status()
-                self.call_after_refresh(self._focus_stage)
-            else:
-                self.notify("이미 가져온 동일 원문입니다. 중복 추가하지 않았습니다.")
-            return changed
-        except (TranscriptImportError, ValueError) as exc:
-            self.notify(f"가져오기 실패 · 변경하지 않았습니다: {exc}", severity="error")
+        except TranscriptImportError as exc:
+            self.notify(f"가져오기 실패 · {exc}", severity="error")
             return False
+        if not changed:
+            self.notify("이미 가져온 동일 원문입니다. 중복 추가하지 않았습니다.")
+            return False
+        self.copilot.post_transcript_changed()
+        self.refresh_turns()
+        self.query_one("#post-tabs", TabbedContent).active = "post-review"
+        self._discard_preview()
+        self._focus_stage()
+        return True
 
     @on(Button.Pressed)
     async def handle_button(self, event: Button.Pressed) -> None:
