@@ -1,5 +1,7 @@
 """Exercise the same first-run entry points shown in the public walkthrough."""
 
+import asyncio
+
 import pytest
 from textual.widgets import Input, OptionList, TabbedContent, TabPane
 
@@ -52,9 +54,18 @@ async def test_new_interview_opens_an_empty_brief_and_recent_project_reopens_res
         assert app.project.id == project.id
         assert app.query_one("#tabs", TabbedContent).active == "report"
         assert app.query_one("#report-explorer .ev-findings", OptionList).option_count == 2
-        app.query_one("#tabs", TabbedContent).active = "home"
-        await pilot.pause()
-        assert await pilot.click("#home-new")
+        # Navigate through the actual tab and wait for Textual's compositor to
+        # expose the button. The tab ID may change before its layout is painted.
+        assert await pilot.click("#--content-tab-home")
+        button = app.query_one("#home-new")
+        async with asyncio.timeout(8):
+            while True:
+                await pilot.pause()
+                x, y = map(int, button.region.center)
+                if button.region.area and app.screen.get_widget_at(x, y)[0] is button:
+                    break
+        offset = (button.size.width // 2, button.size.height // 2)
+        assert await pilot.click(button, offset=offset)
         await pilot.pause()
         assert app.query_one("#tabs", TabbedContent).active == "prepare"
         for ident in ("name-input", "role-input", "objective-input", "industry-input"):
