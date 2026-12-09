@@ -20,7 +20,7 @@ from textual.binding import Binding
 from textual.containers import Grid, Horizontal, HorizontalScroll, Vertical, VerticalScroll
 from textual.widgets import (
     Button, Collapsible, Header, Input, Label, Markdown, OptionList, RichLog, Select, Static,
-    TabbedContent, TabPane, TextArea,
+    TabbedContent, TextArea,
 )
 from textual.widgets.option_list import Option
 
@@ -30,6 +30,7 @@ from .models import Brief, Project, RecommendationEvent, Session, Turn, now_iso
 from .reports import export_report, render_plan, render_report
 from .storage import Storage
 from .transcript_review import TranscriptReviewScreen
+from .ui_navigation import ExplicitTabPane
 from .workspace import ExampleScreen, RESEARCH_THEME, WorkspaceHome
 
 
@@ -155,9 +156,9 @@ class InterviewApp(App):
         yield Header()
         yield Static("", id="mode-banner", markup=False)
         with TabbedContent(initial="home", id="tabs"):
-            with TabPane("홈", id="home"):
+            with ExplicitTabPane("홈", id="home"):
                 yield WorkspaceHome()
-            with TabPane("준비", id="prepare"):
+            with ExplicitTabPane("준비", id="prepare"):
                 with VerticalScroll():
                     if self.provider.name == "chatgpt":
                         with Collapsible(title="ChatGPT 연결 · 구독 사용량", collapsed=True, id="chatgpt-settings"):
@@ -226,7 +227,7 @@ class InterviewApp(App):
                             yield Select([], prompt="저장된 프로젝트", id="project-picker")
                             yield Button("불러오기", id="load-project")
                             yield Button("새 프로젝트", id="new-project")
-            with TabPane("진행", id="live"):
+            with ExplicitTabPane("진행", id="live"):
                 yield Static("", id="budget-line", markup=False)
                 yield Static("먼저 준비 탭에서 방향·초안을 만드세요.", id="analysis-status", markup=False)
                 with Horizontal(id="live-body"):
@@ -259,7 +260,7 @@ class InterviewApp(App):
                         yield Button("마지막 화자 수정", id="correct-speaker")
                         yield Input(placeholder="보정 수", id="count-override")
                         yield Button("질문 수 보정", id="correct-count")
-            with TabPane("결과", id="report"):
+            with ExplicitTabPane("결과", id="report"):
                 with VerticalScroll(id="report-body"):
                     yield Select([], prompt="회차 선택", id="report-picker")
                     yield EvidenceExplorer(id="report-explorer")
@@ -1126,7 +1127,12 @@ class InterviewApp(App):
     def action_show_report(self) -> None:
         self._render_report()
         self.query_one("#tabs", TabbedContent).active = "report"
-        self.call_after_refresh(self.query_one("#report-explorer", EvidenceExplorer).focus_findings)
+        self.call_after_refresh(self._focus_result)
+
+    def _focus_result(self) -> None:
+        tabs = self.query_one_optional("#tabs", TabbedContent)
+        if tabs is not None and tabs.active == "report" and self.screen is tabs.screen:
+            self.query_one("#report-explorer", EvidenceExplorer).focus_findings()
 
     def action_save_project(self) -> None:
         if isinstance(self.screen, TranscriptReviewScreen) and not self.screen.apply_editor():

@@ -110,7 +110,7 @@ async def test_demo_review_explains_local_processing_and_invalidates_preview(tmp
 
 
 @pytest.mark.parametrize("use_keyboard", [True, False])
-async def test_end_reviewed_session_returns_to_results(use_keyboard, tmp_path):
+async def test_end_reviewed_session_returns_to_results(use_keyboard, tmp_path, monkeypatch):
     app = InterviewApp(DemoProvider(), tmp_path)
     async with app.run_test(size=(80, 30)) as pilot:
         review = await enter_review(app, pilot)
@@ -123,17 +123,34 @@ async def test_end_reviewed_session_returns_to_results(use_keyboard, tmp_path):
         previous_step.post_message(TabPane.Focused(previous_step))
         await pilot.pause()
         assert review.query_one("#post-tabs", TabbedContent).active == "post-review"
+        await pilot.wait_for_scheduled_animations()
+        finish_button = review.query_one("#post-finish", Button)
+        finish_position = finish_button.region
         review.action_analyze()
         await app.wait_for_analysis()
-        await pilot.pause()
+        await pilot.wait_for_scheduled_animations()
         assert review.query_one("#post-report", Button).variant == "primary"
-        assert review.query_one("#post-finish", Button).region.right <= 80
+        assert finish_button.region == finish_position
+        assert finish_button.region.right <= 80
         assert "F8 회차 종료" in str(review.query_one("#post-keys", Static).content)
+        # wait_for_complete() takes a snapshot of already registered workers.
+        # A mouse press must first reach the screen before it can start finish.
+        finished = asyncio.Event()
+        finish_session = app.finish_session
+
+        async def observe_finish():
+            try:
+                await finish_session()
+            finally:
+                finished.set()
+
+        monkeypatch.setattr(app, "finish_session", observe_finish)
         if use_keyboard:
             await pilot.press("f8")
         else:
-            await pilot.click("#post-finish")
-        await app.workers.wait_for_complete()
+            center = (finish_button.region.width // 2, finish_button.region.height // 2)
+            assert await pilot.click(finish_button, offset=center)
+        await asyncio.wait_for(finished.wait(), 5)
         await pilot.pause()
         assert app.project.current.status == "ended"
         assert app.screen is not review

@@ -1,7 +1,7 @@
 """Exercise the same first-run entry points shown in the public walkthrough."""
 
 import pytest
-from textual.widgets import Input, OptionList, TabbedContent
+from textual.widgets import Input, OptionList, TabbedContent, TabPane
 
 from interview_copilot.app import InterviewApp
 from interview_copilot.example_result import example_session
@@ -132,6 +132,10 @@ async def test_switching_to_result_tab_loads_the_latest_findings(tmp_path):
         assert tabs.active == "prepare"
         app.project.current.analysis.hypotheses.pop()
         await pilot.click("#--content-tab-report")
+        await pilot.pause()
+        # A delayed focus notification from the previous pane must not reopen it.
+        previous = app.query_one("#prepare", TabPane)
+        previous.post_message(TabPane.Focused(previous))
         await pilot.pause()
         findings = app.query_one("#report-explorer .ev-findings", OptionList)
         assert tabs.active == "report" and findings.option_count == 1

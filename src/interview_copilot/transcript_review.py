@@ -11,8 +11,9 @@ from textual.app import ComposeResult
 from textual.binding import Binding
 from textual.containers import HorizontalScroll, VerticalScroll
 from textual.screen import Screen
-from textual.widgets import Button, DataTable, Input, Label, Select, Static, TabbedContent, TabPane, TextArea
+from textual.widgets import Button, DataTable, Input, Label, Select, Static, TabbedContent, TextArea
 
+from .ui_navigation import ExplicitTabPane
 from .transcript_import import (
     TranscriptImportError, append_import, apply_speaker_mapping, parse_transcript, revise_turn,
 )
@@ -22,16 +23,6 @@ if TYPE_CHECKING:
 
 ROLES = [("진행자", "interviewer"), ("참여자", "participant"), ("미분류", "unknown"), ("메모", "note")]
 ROLE_NAMES = {value: label for label, value in ROLES}
-
-
-class ReviewStep(TabPane):
-    """Only explicit tab selection or accepting a preview should change steps."""
-
-    @on(TabPane.Focused)
-    def keep_selected_step(self, event: TabPane.Focused) -> None:
-        # Textual queues this notification; focus from the previous step can
-        # otherwise reopen its hidden pane after the user accepts a preview.
-        event.stop()
 
 
 class TranscriptReviewScreen(Screen):
@@ -62,6 +53,7 @@ class TranscriptReviewScreen(Screen):
     #post-delivery { background: #1d302e; color: #c4eadf; }
     #post-actions { height: 3; padding: 0 2; }
     #post-actions Button { width: auto; min-width: 10; }
+    #post-action-space { width: 1fr; }
     #post-keys { background: #192426; color: #afc2bd; }
     TranscriptReviewScreen Button.-primary { background: #68cbb3; color: #101b19; text-style: bold; }
     TranscriptReviewScreen Button.-primary:focus { text-style: bold underline; }
@@ -92,7 +84,7 @@ class TranscriptReviewScreen(Screen):
     def compose(self) -> ComposeResult:
         yield Static("대화록 분석", id="post-help", markup=False)
         with TabbedContent(initial="post-review" if self.session and self.session.turns else "post-import", id="post-tabs"):
-            with ReviewStep("대화록 선택", id="post-import"):
+            with ExplicitTabPane("대화록 선택", id="post-import"):
                 with VerticalScroll():
                     yield Label("파일로 가져오기", classes="post-label")
                     with HorizontalScroll(classes="post-row"):
@@ -102,7 +94,7 @@ class TranscriptReviewScreen(Screen):
                     yield TextArea("", placeholder="진행자: 최근 사례를 들려주세요.\n참여자: 지난주에 있었던 일입니다.", id="post-source")
                     yield Button("붙여넣기 미리보기", id="post-parse")
                     yield Static("", id="post-preview", markup=False)
-            with ReviewStep("화자 검토 · 분석", id="post-review"):
+            with ExplicitTabPane("화자 검토 · 분석", id="post-review"):
                 yield Static("", id="post-summary", markup=False)
                 with VerticalScroll():
                     yield DataTable(id="post-turns", cursor_type="row", zebra_stripes=True)
@@ -124,6 +116,8 @@ class TranscriptReviewScreen(Screen):
             yield Button("화자 검토로", id="post-append", variant="primary", disabled=True)
             yield Button("검토본 분석", id="post-analyze", variant="primary")
             yield Button("결과 보기", id="post-report")
+            # Keep the finish and back controls in place as results arrive.
+            yield Static(id="post-action-space")
             yield Button("회차 종료", id="post-finish")
             yield Button("돌아가기", id="post-close")
         yield Static("", id="post-keys", markup=False)
